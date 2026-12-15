@@ -1,0 +1,2241 @@
+/* ============================================================
+   词境 · 考研英语每日阅读
+   Single-page app. No dependencies.
+   ============================================================ */
+(function () {
+  "use strict";
+
+  /* ----------------------------------------------------------
+     Constants
+     ---------------------------------------------------------- */
+
+  const STORE = {
+    settings: "cijing.settings.v1",
+    history: "cijing.history.v1",
+    stats: "cijing.stats.v1",
+    draft: "cijing.draft.v1",
+    theme: "cijing.theme.v1"
+  };
+
+  const LENGTHS = {
+    short: { label: "短", words: 260, maxTokens: 5200 },
+    standard: { label: "标准", words: 350, maxTokens: 6400 },
+    long: { label: "长", words: 460, maxTokens: 8192 }
+  };
+
+  const PROVIDERS = [
+    {
+      id: "deepseek",
+      name: "DeepSeek",
+      baseUrl: "https://api.deepseek.com",
+      model: "deepseek-chat",
+      note: "官方接口，性价比高，适合每天生成。"
+    },
+    {
+      id: "siliconflow",
+      name: "硅基流动",
+      baseUrl: "https://api.siliconflow.cn/v1",
+      model: "deepseek-ai/DeepSeek-V3",
+      note: "聚合平台，模型名可按控制台实际名称修改。"
+    },
+    {
+      id: "zhipu",
+      name: "智谱",
+      baseUrl: "https://open.bigmodel.cn/api/paas/v4",
+      model: "glm-4-flash",
+      note: "glm-4-flash 通常有免费额度。"
+    },
+    {
+      id: "moonshot",
+      name: "Kimi",
+      baseUrl: "https://api.moonshot.cn/v1",
+      model: "moonshot-v1-8k",
+      note: "长文本能力好，模型名按控制台修改。"
+    },
+    {
+      id: "openai",
+      name: "OpenAI",
+      baseUrl: "https://api.openai.com/v1",
+      model: "gpt-4o-mini",
+      note: "需要可访问 OpenAI 的网络环境。"
+    },
+    {
+      id: "ollama",
+      name: "Ollama 本地",
+      baseUrl: "http://localhost:11434/v1",
+      model: "qwen2.5:7b",
+      note: "本机模型，无需 Key；需先 ollama serve。"
+    },
+    {
+      id: "custom",
+      name: "自定义",
+      baseUrl: "",
+      model: "",
+      note: "任何兼容 OpenAI /chat/completions 的服务。"
+    }
+  ];
+
+  const STATUS_META = {
+    known: { label: "认识", cls: "on-known" },
+    fuzzy: { label: "模糊", cls: "on-fuzzy" },
+    unknown: { label: "生词", cls: "on-unknown" }
+  };
+
+  const DEFAULT_SETTINGS = {
+    provider: "deepseek",
+    baseUrl: "https://api.deepseek.com",
+    model: "deepseek-chat",
+    apiKey: "",
+    temperature: 0.82,
+    length: "standard",
+    topic: "auto",
+    translation: true,
+    questions: true
+  };
+
+  const SYSTEM_PROMPT =
+    "你是一位资深考研英语阅读命题人，也是一位能用《经济学人》笔法写作的英语作者。" +
+    "你擅长把一组看似无关的单词自然地编织进一篇有观点、有逻辑的文章，并据此命制高质量的阅读理解题。" +
+    "你只输出合法 JSON，不输出 Markdown 代码块、前后缀说明或任何多余文字。";
+
+  const DEMO_ARTICLE = {
+    title: "The Price of Endless Attention",
+    topic: "科技与媒介",
+    passage: `Few readers would deny that the way we encounter information has changed. A generation ago, a thoughtful essay arrived on paper, bounded by an editor's judgment and a reader's unhurried attention. Today it competes with an [[abundant]] supply of alerts, clips and posts, each engineered to capture the next few seconds. The result is not simply a faster reading habit; it is a different relationship with ideas.
+
+Defenders of this shift [[advocate]] a familiar argument: choice is liberation. If readers can [[integrate]] news, opinion and entertainment into a single stream, they will supposedly become better informed. The claim sounds [[plausible]], but the evidence is more [[ambiguous]] than it first appears. Platforms [[accumulate]] detailed records of what holds our gaze, then use that data to refine what we see next. Convenience and manipulation can share the same interface, and users rarely [[perceive]] where one ends and the other begins.
+
+Critics often [[assess]] the damage in moral terms, blaming short attention spans or lazy readers. That explanation is too simple. A more [[compelling]] account begins with incentives. When advertising rewards time spent rather than understanding gained, platforms have a [[fundamental]] [[incentive]] to keep us scrolling. Outrage travels faster than nuance, and a [[coherent]] argument is expensive to produce. None of this [[contradict|contradicts]] the idea that readers are free agents; it simply reminds us that freedom is shaped by the environment in which it is exercised.
+
+Some researchers therefore [[advocate]] structural remedies. They propose [[diverse]] feeds, transparent ranking and tools that help users [[enhance]] their control over recommendations. Yet [[empirical]] support for any single fix remains thin. What works for a teenager may [[diminish]] the benefits for a busy parent, and a policy that looks effective in one country may [[undermine]] trust in another. The [[inevitable]] conclusion is that no technical adjustment can [[justify]] abandoning the harder work of teaching discernment.
+
+Reading well has always required effort. The question is whether we can [[retain]] that effort when every design cue rewards its opposite. If we cannot, the loss will be [[fundamental]] rather than cosmetic: not merely fewer long articles, but a [[diminish|diminished]] capacity to follow an argument to its end. The remedy is unlikely to be a single app or rule. It begins with a decision, made repeatedly, to treat attention as something worth protecting.`,
+    translation: [
+      "很少有读者会否认，我们接触信息的方式已经改变。上一代人读到的是一篇经过深思熟虑的文章，它印在纸上，受编辑判断的约束，也享有读者不慌不忙的注意力。如今，它却要与大量提醒、短视频和帖子争夺注意力，而这些东西被设计出来，就是为了抓住接下来那几秒钟。结果不只是阅读习惯变快，而是我们与思想之间建立起了一种不同的关系。",
+      "这场转变的拥护者提倡一个熟悉的论点：选择即解放。如果读者能把新闻、观点和娱乐整合进同一个信息流，他们按理说会变得更见多识广。这个说法听起来似乎合理，但证据比初看时更加模棱两可。平台积累关于什么能留住我们目光的详细记录，再用这些数据来调整我们接下来看到的内容。便利与操纵可以共享同一个界面，而用户很少察觉到二者的边界在哪里。",
+      "批评者常常从道德层面评估这种损害，把问题归咎于注意力持续时间短或读者懒惰。这种解释过于简单。更有说服力的解释要从激励机制说起。当广告奖励的是用户停留的时间而非获得的理解时，平台就有一种根本性的动机让我们不断下滑。愤怒比细微差别传播得更快，而一篇连贯的论证生产成本高昂。这一切并不否认读者是自由的行动者；它只是提醒我们，自由是由行使自由的环境塑造的。",
+      "因此，一些研究者主张进行结构性补救。他们提出多元的信息流、透明的排序机制，以及帮助用户增强对推荐内容控制力的工具。然而，支持任何单一解决方案的实证证据仍然薄弱。对青少年有效的做法，可能会削弱它对忙碌家长的益处；在一个国家看起来有效的政策，可能会削弱另一个国家的信任。不可避免的结论是：任何技术调整都无法为放弃教授辨别力这项更艰难的工作提供正当理由。",
+      "读好书一直需要付出努力。问题在于，当每一个设计线索都在奖励相反的行为时，我们是否还能保持这种努力。如果不能，损失将是根本性的，而非表面性的：不只是长文章变少，而是追随一个论证直到终点的能力被削弱。补救之道不太可能是某个应用或某条规则。它始于一个反复做出的决定：把注意力当作值得保护的东西。"
+    ],
+    words: [
+      { word: "abundant", phonetic: "/əˈbʌndənt/", pos: "adj.", meaning: "丰富的；充裕的", collocation: "an abundant supply of", example: "The region has abundant natural resources but limited infrastructure." },
+      { word: "accumulate", phonetic: "/əˈkjuːmjəleɪt/", pos: "v.", meaning: "积累，积聚", collocation: "accumulate data", example: "Over the years she accumulated a remarkable collection of letters." },
+      { word: "advocate", phonetic: "/ˈædvəkeɪt/", pos: "v.", meaning: "提倡，主张；拥护", collocation: "advocate reform", example: "Many economists advocate raising the retirement age." },
+      { word: "ambiguous", phonetic: "/æmˈbɪɡjuəs/", pos: "adj.", meaning: "模棱两可的，含糊不清的", collocation: "an ambiguous reply", example: "The instructions were ambiguous enough to invite several interpretations." },
+      { word: "assess", phonetic: "/əˈses/", pos: "v.", meaning: "评估，评价", collocation: "assess the impact", example: "It is too early to assess the full impact of the policy." },
+      { word: "coherent", phonetic: "/kəʊˈhɪərənt/", pos: "adj.", meaning: "连贯的，条理清楚的", collocation: "a coherent argument", example: "She offered a coherent explanation for the sudden change." },
+      { word: "compelling", phonetic: "/kəmˈpelɪŋ/", pos: "adj.", meaning: "令人信服的；引人入胜的", collocation: "compelling evidence", example: "The report offers compelling evidence that the programme works." },
+      { word: "contradict", phonetic: "/ˌkɒntrəˈdɪkt/", pos: "v.", meaning: "反驳；与……矛盾", collocation: "contradict a claim", example: "The new findings contradict earlier assumptions about memory." },
+      { word: "diminish", phonetic: "/dɪˈmɪnɪʃ/", pos: "v.", meaning: "减少，减弱；贬低", collocation: "diminish the value", example: "Constant interruptions diminish our ability to concentrate." },
+      { word: "diverse", phonetic: "/daɪˈvɜːs/", pos: "adj.", meaning: "多种多样的，不同的", collocation: "a diverse range of", example: "The city is home to a diverse range of communities." },
+      { word: "empirical", phonetic: "/ɪmˈpɪrɪkl/", pos: "adj.", meaning: "以经验为依据的，实证的", collocation: "empirical evidence", example: "The theory is elegant but lacks empirical support." },
+      { word: "enhance", phonetic: "/ɪnˈhɑːns/", pos: "v.", meaning: "提高，增强", collocation: "enhance efficiency", example: "Good lighting can enhance both comfort and productivity." },
+      { word: "fundamental", phonetic: "/ˌfʌndəˈmentl/", pos: "adj.", meaning: "根本的；基础的", collocation: "a fundamental change", example: "Trust is fundamental to any lasting partnership." },
+      { word: "incentive", phonetic: "/ɪnˈsentɪv/", pos: "n.", meaning: "激励，动机", collocation: "a financial incentive", example: "The tax break gives firms an incentive to invest." },
+      { word: "inevitable", phonetic: "/ɪnˈevɪtəbl/", pos: "adj.", meaning: "不可避免的", collocation: "an inevitable consequence", example: "Some delay is inevitable when so many people are involved." },
+      { word: "integrate", phonetic: "/ˈɪntɪɡreɪt/", pos: "v.", meaning: "整合，使融合", collocation: "integrate into", example: "The city has struggled to integrate new arrivals into its schools." },
+      { word: "justify", phonetic: "/ˈdʒʌstɪfaɪ/", pos: "v.", meaning: "证明……正当；为……辩护", collocation: "justify the cost", example: "Nothing can justify treating employees so poorly." },
+      { word: "perceive", phonetic: "/pəˈsiːv/", pos: "v.", meaning: "察觉，认为", collocation: "perceive as", example: "Children often perceive risk differently from adults." },
+      { word: "plausible", phonetic: "/ˈplɔːzəbl/", pos: "adj.", meaning: "看似合理的，似乎可信的", collocation: "a plausible explanation", example: "Her account sounds plausible, but it does not match the timeline." },
+      { word: "retain", phonetic: "/rɪˈteɪn/", pos: "v.", meaning: "保持，保留；记住", collocation: "retain control", example: "The company struggled to retain experienced staff." },
+      { word: "undermine", phonetic: "/ˌʌndəˈmaɪn/", pos: "v.", meaning: "逐渐削弱；暗中破坏", collocation: "undermine confidence", example: "Repeated delays undermined public confidence in the project." }
+    ],
+    questions: [
+      {
+        stem: "The passage is mainly concerned with ______.",
+        options: [
+          "why digital platforms are more profitable than newspapers",
+          "how the attention economy is reshaping the way people read and think",
+          "how to eliminate distraction from modern life",
+          "whether readers should give up long-form journalism"
+        ],
+        answer: "B",
+        explanation: "全文围绕注意力经济如何改变阅读习惯、认知方式与社会环境展开，B 概括最全面。A 只是背景，C、D 都过于绝对。",
+        evidence: "The result is not simply a faster reading habit; it is a different relationship with ideas."
+      },
+      {
+        stem: "According to Paragraph 2, platforms use the data they accumulate to ______.",
+        options: [
+          "train editors to produce better opinion pieces",
+          "decide which content users will see next",
+          "measure how much readers actually understand",
+          "reduce the cost of advertising"
+        ],
+        answer: "B",
+        explanation: "第二段明确说平台记录什么能吸引目光，再“refine what we see next”，即决定用户接下来看到的内容。",
+        evidence: "Platforms accumulate detailed records of what holds our gaze, then use that data to refine what we see next."
+      },
+      {
+        stem: "The author implies that blaming readers' short attention spans is ______.",
+        options: [
+          "a view supported by strong empirical evidence",
+          "the most compelling explanation available",
+          "an oversimplification that ignores structural incentives",
+          "a necessary first step toward reform"
+        ],
+        answer: "C",
+        explanation: "作者说这种解释“too simple”，并指出更有说服力的解释要从平台的激励机制出发，因此 C 最准确。",
+        evidence: "That explanation is too simple. A more compelling account begins with incentives."
+      },
+      {
+        stem: "The word \"undermine\" in Paragraph 4 is closest in meaning to ______.",
+        options: ["strengthen", "weaken", "justify", "replace"],
+        answer: "B",
+        explanation: "“undermine trust” 指逐渐削弱信任，与 weaken 最接近。",
+        evidence: "...a policy that looks effective in one country may undermine trust in another."
+      },
+      {
+        stem: "Which of the following best describes the author's attitude toward the prospect of reading well?",
+        options: [
+          "Confident that a single technological fix will solve the problem.",
+          "Indifferent to the fate of long-form reading.",
+          "Concerned, yet convinced that sustained effort is still necessary.",
+          "Hostile to any form of digital reading."
+        ],
+        answer: "C",
+        explanation: "作者既担忧注意力经济带来的损失，又在结尾强调补救始于反复做出的决定，态度是“担忧但仍相信持续努力”。",
+        evidence: "It begins with a decision, made repeatedly, to treat attention as something worth protecting."
+      }
+    ]
+  };
+
+  const DEMO_WORDS = DEMO_ARTICLE.words.map(function (w) {
+    return { word: w.word, meaning: w.meaning };
+  });
+
+  /* ----------------------------------------------------------
+     State & DOM
+     ---------------------------------------------------------- */
+
+  const state = {
+    words: [],
+    settings: loadJSON(STORE.settings, DEFAULT_SETTINGS, true),
+    stats: loadJSON(STORE.stats, { days: [], total: 0, words: {} }),
+    history: loadJSON(STORE.history, []),
+    article: null,
+    meta: null,
+    answers: {},
+    submitted: false,
+    busy: false,
+    proxyReady: false,
+    showTranslation: true,
+    cloze: false,
+    toastTimer: 0,
+    statusTimer: 0,
+    statusStart: 0,
+    popWord: "",
+    popTarget: null,
+    lastError: ""
+  };
+
+  if (!state.stats || typeof state.stats !== "object") state.stats = { days: [], total: 0, words: {} };
+  if (!Array.isArray(state.stats.days)) state.stats.days = [];
+  if (!state.stats.words || typeof state.stats.words !== "object") state.stats.words = {};
+  if (!Array.isArray(state.history)) state.history = [];
+  if (!state.settings || typeof state.settings !== "object" || Array.isArray(state.settings)) {
+    state.settings = clone(DEFAULT_SETTINGS);
+  } else {
+    state.settings = Object.assign({}, DEFAULT_SETTINGS, state.settings);
+  }
+
+  const $ = function (sel, root) { return (root || document).querySelector(sel); };
+  const $$ = function (sel, root) { return Array.prototype.slice.call((root || document).querySelectorAll(sel)); };
+
+  const els = {
+    html: document.documentElement,
+    wordInput: $("#wordInput"),
+    wordCount: $("#wordCount"),
+    parseHint: $("#parseHint"),
+    wordChips: $("#wordChips"),
+    lengthSeg: $("#lengthSeg"),
+    topicSelect: $("#topicSelect"),
+    translationToggle: $("#translationToggle"),
+    questionsToggle: $("#questionsToggle"),
+    generateBtn: $("#generateBtn"),
+    genStatus: $("#genStatus"),
+    miniStats: $("#miniStats"),
+    emptyState: $("#emptyState"),
+    articleView: $("#articleView"),
+    articleBody: $("#articleBody"),
+    artTitle: $("#artTitle"),
+    artMeta: $("#artMeta"),
+    artDate: $("#artDate"),
+    artBadge: $("#artBadge"),
+    coverageBox: $("#coverageBox"),
+    questionsSection: $("#questionsSection"),
+    questions: $("#questions"),
+    qCount: $("#qCount"),
+    submitAnswers: $("#submitAnswers"),
+    resetAnswers: $("#resetAnswers"),
+    scoreLine: $("#scoreLine"),
+    wordGrid: $("#wordGrid"),
+    addUnknownBtn: $("#addUnknownBtn"),
+    bilingualBtn: $("#bilingualBtn"),
+    clozeBtn: $("#clozeBtn"),
+    regenerateBtn: $("#regenerateBtn"),
+    exportBtn: $("#exportBtn"),
+    toast: $("#toast"),
+    wordPop: $("#wordPop"),
+    popContent: $("#popContent"),
+    popClose: $("#popClose"),
+    settingsModal: $("#settingsModal"),
+    promptModal: $("#promptModal"),
+    importModal: $("#importModal"),
+    historyModal: $("#historyModal"),
+    providerRow: $("#providerRow"),
+    baseUrl: $("#baseUrl"),
+    modelName: $("#modelName"),
+    apiKey: $("#apiKey"),
+    connStatus: $("#connStatus"),
+    promptText: $("#promptText"),
+    importText: $("#importText"),
+    importStatus: $("#importStatus"),
+    historyList: $("#historyList"),
+    historyCount: $("#historyCount"),
+    modeHint: $("#modeHint")
+  };
+
+  const GENERATE_BTN_HTML = els.generateBtn.innerHTML;
+  const WORD_RE_CACHE = new Map();
+
+  /* ----------------------------------------------------------
+     Utilities
+     ---------------------------------------------------------- */
+
+  function loadJSON(key, fallback, mergeDefaults) {
+    try {
+      const raw = localStorage.getItem(key);
+      if (!raw) return clone(fallback);
+      const parsed = JSON.parse(raw);
+      if (parsed === null || parsed === undefined) return clone(fallback);
+      if (mergeDefaults && fallback && !Array.isArray(fallback) && parsed && typeof parsed === "object") {
+        return Object.assign({}, clone(fallback), parsed);
+      }
+      return parsed;
+    } catch (err) {
+      return clone(fallback);
+    }
+  }
+
+  function saveJSON(key, value) {
+    try {
+      localStorage.setItem(key, JSON.stringify(value));
+      return true;
+    } catch (err) {
+      return false;
+    }
+  }
+
+  function clone(value) {
+    return JSON.parse(JSON.stringify(value));
+  }
+
+  function esc(value) {
+    return String(value == null ? "" : value).replace(/[&<>"']/g, function (ch) {
+      return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[ch];
+    });
+  }
+
+  function cleanInline(value) {
+    return String(value == null ? "" : value).replace(/\s+/g, " ").trim();
+  }
+
+  function cleanBlock(value) {
+    return String(value == null ? "" : value)
+      .replace(/\r\n?/g, "\n")
+      .replace(/[ \t]+\n/g, "\n")
+      .replace(/\n{3,}/g, "\n\n")
+      .trim();
+  }
+
+  function listOf(value) {
+    if (Array.isArray(value)) return value;
+    if (value && typeof value === "object") return Object.values(value);
+    return [];
+  }
+
+  function debounce(fn, wait) {
+    let t = 0;
+    return function () {
+      const args = arguments;
+      const self = this;
+      clearTimeout(t);
+      t = setTimeout(function () { fn.apply(self, args); }, wait);
+    };
+  }
+
+  function pad(n) { return String(n).padStart(2, "0"); }
+
+  function dateKey(d) {
+    const x = d ? new Date(d) : new Date();
+    return x.getFullYear() + "-" + pad(x.getMonth() + 1) + "-" + pad(x.getDate());
+  }
+
+  function fmtDate(ts) {
+    const d = new Date(ts || Date.now());
+    if (isNaN(d.getTime())) return "";
+    const opts = { month: "long", day: "numeric" };
+    if (d.getFullYear() !== new Date().getFullYear()) opts.year = "numeric";
+    try {
+      return new Intl.DateTimeFormat("zh-CN", opts).format(d);
+    } catch (err) {
+      return d.getFullYear() + "年" + (d.getMonth() + 1) + "月" + d.getDate() + "日";
+    }
+  }
+
+  function fmtDateTime(ts) {
+    const d = new Date(ts || Date.now());
+    if (isNaN(d.getTime())) return "";
+    return d.getFullYear() + "/" + pad(d.getMonth() + 1) + "/" + pad(d.getDate()) +
+      " " + pad(d.getHours()) + ":" + pad(d.getMinutes());
+  }
+
+  function toast(message, type) {
+    const el = els.toast;
+    el.textContent = message;
+    el.className = "toast show" + (type === "error" ? " error" : "");
+    clearTimeout(state.toastTimer);
+    state.toastTimer = setTimeout(function () {
+      el.className = "toast";
+    }, 3400);
+  }
+
+  function stripMarkers(text) {
+    return String(text || "").replace(/\[\[([^\]|\n]{1,80})(?:\|([^\]\n]{1,80}))?\]\]/g, function (_, base, surface) {
+      return surface || base;
+    });
+  }
+
+  function countWords(text) {
+    const plain = stripMarkers(text);
+    const matches = plain.match(/[A-Za-z]+(?:['’-][A-Za-z]+)*/g);
+    return matches ? matches.length : 0;
+  }
+
+  function splitParagraphs(passage) {
+    let parts = String(passage || "").split(/\n\s*\n/).map(function (p) { return p.trim(); }).filter(Boolean);
+    if (parts.length <= 1 && String(passage || "").indexOf("\n") >= 0) {
+      parts = String(passage || "").split(/\n+/).map(function (p) { return p.trim(); }).filter(Boolean);
+    }
+    return parts;
+  }
+
+  function safeFileName(name) {
+    return String(name || "reading").replace(/[\\/:*?"<>|]/g, "").replace(/\s+/g, "-").slice(0, 48) || "reading";
+  }
+
+  function downloadText(filename, text) {
+    const blob = new Blob([text], { type: "text/markdown;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(function () { URL.revokeObjectURL(url); }, 1500);
+  }
+
+  async function copyText(text) {
+    try {
+      if (navigator.clipboard && window.isSecureContext) {
+        await navigator.clipboard.writeText(text);
+        return true;
+      }
+    } catch (err) { /* fall through */ }
+    try {
+      const ta = document.createElement("textarea");
+      ta.value = text;
+      ta.setAttribute("readonly", "");
+      ta.style.position = "fixed";
+      ta.style.left = "-9999px";
+      ta.style.top = "0";
+      document.body.appendChild(ta);
+      ta.select();
+      const ok = document.execCommand("copy");
+      ta.remove();
+      return ok;
+    } catch (err) {
+      return false;
+    }
+  }
+
+  /* ----------------------------------------------------------
+     Word list parsing
+     ---------------------------------------------------------- */
+
+  const POS_RE = /\b(?:n|v|vt|vi|adj|adv|prep|conj|pron|num|art|int|aux|phr)\./gi;
+  const STOP_WORDS = new Set([
+    "a", "an", "the", "and", "or", "of", "to", "in", "on", "at", "for", "with",
+    "is", "are", "was", "were", "be", "been", "being", "it", "this", "that",
+    "these", "those", "i", "you", "he", "she", "we", "they", "as", "by"
+  ]);
+
+  function parseWordList(text) {
+    const lines = String(text || "").split(/\r?\n/);
+    const map = new Map();
+    let ignored = 0;
+    let duplicates = 0;
+
+    for (let i = 0; i < lines.length; i++) {
+      let line = lines[i].trim();
+      if (!line || /^(?:#|\/\/)/.test(line)) continue;
+
+      line = line.replace(/^\s*(?:\(\d+\)|\d+[\.\)、])\s*/, "");
+      line = line.replace(/\/[^\/\n]{1,40}\//g, " ");
+      line = line.replace(/\[[^\]\n]{1,40}\]/g, " ");
+
+      const cnIndex = line.search(/[\u4e00-\u9fff]/);
+      let enPart = cnIndex >= 0 ? line.slice(0, cnIndex) : line;
+      let zhPart = cnIndex >= 0 ? line.slice(cnIndex) : "";
+
+      enPart = enPart.replace(POS_RE, " ");
+      enPart = enPart.replace(/[（(][^）)]*[）)]/g, " ").replace(/[（(][^）)]*$/, " ");
+
+      const alpha = enPart.match(/[A-Za-z][A-Za-z'’-]*/g) || [];
+      const filtered = alpha.filter(function (token) {
+        return !STOP_WORDS.has(token.toLowerCase());
+      });
+
+      if (!filtered.length) { ignored++; continue; }
+
+      let word = "";
+      if (filtered.length === 1) {
+        word = filtered[0];
+      } else if (filtered.length <= 3) {
+        word = filtered.join(" ");
+      } else {
+        word = filtered[0];
+      }
+
+      word = word.toLowerCase().replace(/^[-'’]+|[-'’]+$/g, "");
+      if (!/^[a-z][a-z'’-]*(?: [a-z][a-z'’-]*){0,2}$/.test(word)) { ignored++; continue; }
+      if (word.length < 2) { ignored++; continue; }
+
+      let meaning = cleanInline(zhPart);
+      meaning = meaning.replace(/^[\s:：,，;；\-—–（(]+/, "").replace(/[\s:：,，;；\-—–）)]+$/, "");
+      if (!meaning) {
+        const tail = enPart.replace(/[A-Za-z][A-Za-z'’ -]*/g, " ").trim();
+        if (tail && /^[\x20-\x7E]{2,60}$/.test(tail)) meaning = cleanInline(tail);
+      }
+      if (meaning.length > 90) meaning = meaning.slice(0, 90).trim();
+
+      if (map.has(word)) {
+        duplicates++;
+        const existing = map.get(word);
+        if (meaning && (!existing.meaning || meaning.length > existing.meaning.length)) {
+          existing.meaning = meaning;
+        }
+      } else {
+        map.set(word, { word: word, meaning: meaning });
+      }
+    }
+
+    let words = Array.from(map.values());
+    if (words.length > 80) {
+      ignored += words.length - 80;
+      words = words.slice(0, 80);
+    }
+    return { words: words, ignored: ignored, duplicates: duplicates };
+  }
+
+  function wordsToText(words) {
+    return words.map(function (w) {
+      return w.word + (w.meaning ? " " + w.meaning : "");
+    }).join("\n");
+  }
+
+  function setInputWords(words) {
+    els.wordInput.value = wordsToText(words);
+    refreshWordState();
+  }
+
+  function refreshWordState() {
+    const parsed = parseWordList(els.wordInput.value);
+    state.words = parsed.words;
+
+    els.wordCount.textContent = parsed.words.length ? parsed.words.length + " 个单词" : "0 个单词";
+    const hints = [];
+    if (parsed.duplicates) hints.push("合并 " + parsed.duplicates + " 个重复");
+    if (parsed.ignored) hints.push("忽略 " + parsed.ignored + " 行");
+    els.parseHint.textContent = hints.length ? hints.join(" · ") : (parsed.words.length ? "最多 80 个" : "");
+
+    renderChips(parsed.words);
+    els.generateBtn.disabled = parsed.words.length === 0 || state.busy;
+    saveDraftSoon();
+  }
+
+  function renderChips(words) {
+    if (!words.length) {
+      els.wordChips.innerHTML = "";
+      return;
+    }
+    const visible = words.slice(0, 12);
+    let html = visible.map(function (w) {
+      return '<span class="chip">' + esc(w.word) +
+        '<button type="button" data-remove="' + esc(w.word) + '" aria-label="移除 ' + esc(w.word) + '">×</button></span>';
+    }).join("");
+    if (words.length > visible.length) {
+      html += '<span class="chip chip-more">+' + (words.length - visible.length) + '</span>';
+    }
+    els.wordChips.innerHTML = html;
+  }
+
+  const saveDraftSoon = debounce(function () {
+    saveJSON(STORE.draft, els.wordInput.value);
+  }, 350);
+
+  function removeWord(word) {
+    const next = state.words.filter(function (w) { return w.word !== word; });
+    setInputWords(next);
+  }
+
+  function appendUnknownWords() {
+    if (!state.article || !state.meta) {
+      toast("先生成或打开一篇文章");
+      return;
+    }
+    const source = state.meta.sourceWords || [];
+    const picked = source.filter(function (w) {
+      const status = state.stats.words[w.word] && state.stats.words[w.word].s;
+      return status === "unknown" || status === "fuzzy";
+    });
+    if (!picked.length) {
+      toast("还没有标记「生词」或「模糊」的单词");
+      return;
+    }
+    const replacing = state.words.some(function (w) {
+      return !picked.some(function (p) { return p.word === w.word; });
+    });
+    if (replacing && !window.confirm("用这 " + picked.length + " 个生词替换当前词单，生成一篇复习阅读？")) {
+      return;
+    }
+    const next = picked.map(function (w) {
+      const note = noteFor(w.word);
+      return { word: w.word, meaning: (note && note.meaning) || w.meaning || "" };
+    });
+    setInputWords(next);
+    toast("已把 " + next.length + " 个生词设为今日词单，可以直接生成复习篇");
+    if (window.innerWidth < 940) {
+      els.wordInput.scrollIntoView({ behavior: "smooth", block: "center" });
+    }
+  }
+
+  /* ----------------------------------------------------------
+     Prompt building
+     ---------------------------------------------------------- */
+
+  function topicText(topic) {
+    if (!topic || topic === "auto") {
+      return "根据这组单词的气质，自行选择一个适合考研阅读的常见话题（社会、科技、教育、经济、环境、心理、文化等）";
+    }
+    return "固定为「" + topic + "」方向，但不要写成空洞的套话";
+  }
+
+  function buildPrompt(sourceWords, opts) {
+    opts = opts || {};
+    const words = sourceWords || [];
+    const length = LENGTHS[opts.length] || LENGTHS.standard;
+    const targetWords = words.length > 34 ? Math.max(length.words, 470) : length.words;
+    const askTranslation = opts.translation !== false;
+    const askQuestions = opts.questions !== false;
+
+    const wordLines = words.map(function (w, i) {
+      return (i + 1) + ". " + w.word + (w.meaning ? " —— " + w.meaning : "");
+    }).join("\n");
+
+    const user = [
+      "【今日单词｜共 " + words.length + " 个】",
+      wordLines,
+      "",
+      "【写作要求】",
+      "1. 写一篇考研英语阅读风格的议论文或说明文，不要写成故事、对话、单词释义的堆砌。主题：" + topicText(opts.topic) + "。文章要有清晰的中心论点、2—3 层论证、至少一处让步或转折，最后收束。标题用英文，简洁、有记忆点。",
+      "2. 长度约 " + targetWords + " 词，分 4—6 段。语言难度对标考研英语一/二阅读（约 CEFR B2—C1）：以清晰、准确的书面语为主，允许 2—3 处长难句，但不要为了难而难。",
+      "3. 必须自然使用【今日单词】中的每一个词至少一次。可以改变词形（时态、单复数、比较级、派生词），但必须保留原词的语义核心，并且符合语境；禁止为了塞词而写出不通顺的句子。每个目标词每次出现都写成 [[原形|文中形式]]；如果文中形式就是原形，写成 [[原形]]。原形必须与词表完全一致（小写，不含词性）。",
+      "4. 正文只能有英文。不要在正文里解释单词，不要加中文，不要给目标词加引号、括号或注释。",
+      "5. 不要输出 Markdown 代码块，不要在 JSON 前后写任何说明文字。",
+      askQuestions
+        ? "6. 出 5 道单项选择题，题型依次为：主旨大意、细节理解、推理判断、词义/句意、作者态度或最佳标题。每题 4 个选项，只有 1 个正确答案；干扰项要有迷惑性但不得有争议；正确答案分布不要集中在同一字母。题干和选项用英文，选项不要写 \"A.\" 前缀。"
+        : "6. 不需要出题，questions 输出空数组 []。",
+      askTranslation
+        ? "7. 为每一段提供准确、通顺的中文翻译。translation 数组长度必须等于段落数，顺序与段落一致。"
+        : "7. 不需要中文翻译，translation 输出空数组 []。",
+      "8. 为每个目标词提供：音标、词性、结合本文语境的中文释义、文中搭配（从正文原样摘 2—5 个词）、一个不超过 18 词的英文例句（考研风格）。",
+      "9. 输出前逐词自查：每个词都出现了吗？词义和搭配准确吗？JSON 合法吗？不得遗漏任何单词。",
+      "",
+      "【输出 JSON 结构】",
+      "{",
+      '  "title": "英文标题",',
+      '  "topic": "中文话题标签",',
+      '  "passage": "第一段\\n\\n第二段\\n\\n第三段",',
+      '  "translation": ["第一段中文翻译", "第二段中文翻译", "第三段中文翻译"],',
+      '  "words": [{"word": "abundant", "phonetic": "/əˈbʌndənt/", "pos": "adj.", "meaning": "丰富的；充裕的", "collocation": "an abundant supply of", "example": "The region has abundant natural resources."}],',
+      '  "questions": [{"stem": "英文题干", "options": ["选项一", "选项二", "选项三", "选项四"], "answer": "A", "explanation": "中文解析", "evidence": "文中对应句"}]',
+      "}"
+    ].join("\n");
+
+    return { system: SYSTEM_PROMPT, user: user };
+  }
+
+  function combinedPrompt(sourceWords, opts) {
+    const prompt = buildPrompt(sourceWords, opts);
+    return prompt.system + "\n\n" + prompt.user;
+  }
+
+  function currentOptions() {
+    return {
+      length: state.settings.length || "standard",
+      topic: state.settings.topic || "auto",
+      translation: state.settings.translation !== false,
+      questions: state.settings.questions !== false
+    };
+  }
+
+  /* ----------------------------------------------------------
+     JSON parsing & normalization
+     ---------------------------------------------------------- */
+
+  function findMatching(text, start) {
+    const open = text[start];
+    const close = open === "{" ? "}" : "]";
+    let depth = 0;
+    let inString = false;
+    let escaped = false;
+    for (let i = start; i < text.length; i++) {
+      const ch = text[i];
+      if (inString) {
+        if (escaped) { escaped = false; continue; }
+        if (ch === "\\") { escaped = true; continue; }
+        if (ch === '"') inString = false;
+        continue;
+      }
+      if (ch === '"') { inString = true; continue; }
+      if (ch === open) depth++;
+      else if (ch === close) {
+        depth--;
+        if (depth === 0) return i;
+      }
+    }
+    return -1;
+  }
+
+  function parseJsonLoose(text) {
+    if (text && typeof text === "object") return text;
+    let source = String(text || "").replace(/^\uFEFF/, "").trim();
+    source = source.replace(/^```(?:json)?\s*/i, "").replace(/\s*```$/i, "").trim();
+    if (!source) throw new Error("内容是空的");
+
+    try { return JSON.parse(source); } catch (err) { /* continue */ }
+
+    const starts = [];
+    for (let i = 0; i < source.length; i++) {
+      if (source[i] === "{" || source[i] === "[") { starts.push(i); if (starts.length >= 8) break; }
+    }
+    for (let i = 0; i < starts.length; i++) {
+      const start = starts[i];
+      const end = findMatching(source, start);
+      if (end > start) {
+        const slice = source.slice(start, end + 1);
+        try { return JSON.parse(slice); } catch (err) { /* continue */ }
+      }
+    }
+
+    try {
+      return JSON.parse(source.replace(/,\s*([}\]])/g, "$1"));
+    } catch (err) {
+      throw new Error("没有找到可解析的 JSON，请确认 AI 返回的是完整 JSON 对象");
+    }
+  }
+
+  function normalizeAnswer(value, options) {
+    if (typeof value === "number" && Number.isInteger(value)) {
+      return value >= 0 && value < options.length ? value : 0;
+    }
+    let text = cleanInline(value).replace(/^[A-Da-d][\.\)、:：]\s*/, "");
+    if (/^[A-Da-d]$/.test(text)) return text.toUpperCase().charCodeAt(0) - 65;
+    if (/^[0-3]$/.test(text)) {
+      const num = Number(text);
+      return num < options.length ? num : 0;
+    }
+    const exact = options.findIndex(function (opt) {
+      return opt.toLowerCase() === text.toLowerCase();
+    });
+    return exact >= 0 ? exact : 0;
+  }
+
+  function normalizeArticle(rawInput, sourceWords, opts) {
+    opts = opts || {};
+    let raw = rawInput;
+    if (raw && raw.article && typeof raw.article === "object") raw = raw.article;
+    if (Array.isArray(raw)) raw = raw[0];
+    if (!raw || typeof raw !== "object") throw new Error("AI 返回的不是一个 JSON 对象");
+
+    let passageSource = raw.passage || raw.text || raw.article_text || "";
+    if (Array.isArray(passageSource)) passageSource = passageSource.join("\n\n");
+    let passage = cleanBlock(passageSource);
+    if (!passage) throw new Error("AI 返回的内容里没有找到文章正文 passage");
+
+    if (passage.indexOf("[[") < 0 && passage.indexOf("**") >= 0) {
+      passage = passage.replace(/\*\*([^*\n]{1,80})\*\*/g, "[[$1]]");
+    }
+
+    const art = {
+      title: cleanInline(raw.title || raw.headline || "A Reading for Today") || "A Reading for Today",
+      topic: cleanInline(raw.topic || (opts.topic !== "auto" ? opts.topic : "") || "考研阅读"),
+      passage: passage,
+      translation: (Array.isArray(raw.translation)
+        ? raw.translation
+        : (typeof raw.translation === "string"
+          ? raw.translation.split(/\n\s*\n/)
+          : listOf(raw.translation))
+      ).map(cleanBlock).filter(Boolean),
+      words: [],
+      questions: []
+    };
+
+    const rawWords = Array.isArray(raw.words) ? raw.words : (Array.isArray(raw.vocabulary) ? raw.vocabulary : listOf(raw.words || raw.vocabulary));
+    art.words = rawWords.map(function (w) {
+      if (typeof w === "string") return { word: w.toLowerCase(), phonetic: "", pos: "", meaning: "", collocation: "", example: "" };
+      return {
+        word: cleanInline(w.word || w.term || "").toLowerCase(),
+        phonetic: cleanInline(w.phonetic || w.ipa || w.pronunciation || ""),
+        pos: cleanInline(w.pos || w.part_of_speech || w.type || ""),
+        meaning: cleanInline(w.meaning || w.definition || w.chinese || w.zh || ""),
+        collocation: cleanInline(w.collocation || w.phrase || w.collocations || ""),
+        example: cleanInline(w.example || w.example_sentence || w.sentence || "")
+      };
+    }).filter(function (w) { return w.word; });
+
+    const rawQuestions = Array.isArray(raw.questions) ? raw.questions : (Array.isArray(raw.exercises) ? raw.exercises : listOf(raw.questions || raw.exercises));
+    art.questions = rawQuestions.map(function (q) {
+      if (!q || typeof q !== "object") return null;
+      let options = [];
+      if (Array.isArray(q.options)) options = q.options.slice();
+      else if (q.options && typeof q.options === "object") options = Object.keys(q.options).sort().map(function (k) { return q.options[k]; });
+      options = options.map(function (o) {
+        return cleanInline(typeof o === "string" ? o : (o && (o.text || o.content)) || "").replace(/^[A-Da-d][\.\)、:：]\s*/, "");
+      }).filter(Boolean).slice(0, 4);
+      if (!options.length) return null;
+      const answer = normalizeAnswer(q.answer != null ? q.answer : (q.correct != null ? q.correct : q.answer_index), options);
+      return {
+        stem: cleanInline(q.stem || q.question || q.prompt || ""),
+        options: options,
+        answer: answer,
+        explanation: cleanInline(q.explanation || q.analysis || q.reason || ""),
+        evidence: cleanInline(q.evidence || q.support || q.quote || "")
+      };
+    }).filter(function (q) { return q && q.stem && q.options.length >= 2; });
+
+    const noteMap = new Map();
+    art.words.forEach(function (w) { noteMap.set(w.word, w); });
+
+    const orderedWords = [];
+    (sourceWords || []).forEach(function (sw) {
+      const key = sw.word;
+      let note = noteMap.get(key);
+      if (!note) {
+        note = { word: key, phonetic: "", pos: "", meaning: sw.meaning || "", collocation: "", example: "" };
+        art.words.push(note);
+        noteMap.set(key, note);
+      } else if (!note.meaning && sw.meaning) {
+        note.meaning = sw.meaning;
+      }
+      orderedWords.push(note);
+    });
+
+    if (!orderedWords.length) {
+      orderedWords.push.apply(orderedWords, art.words);
+    }
+
+    const seen = new Set();
+    art.words = orderedWords.filter(function (w) {
+      if (!w || seen.has(w.word)) return false;
+      seen.add(w.word);
+      return true;
+    });
+
+    if (!art.translation.length && opts.translation !== false) {
+      art.translation = [];
+    }
+    if (opts.translation === false) art.translation = [];
+    if (opts.questions === false) art.questions = [];
+
+    return art;
+  }
+
+  /* ----------------------------------------------------------
+     API
+     ---------------------------------------------------------- */
+
+  function endpointFor(baseUrl) {
+    const base = String(baseUrl || "").trim().replace(/\/+$/, "");
+    if (!base) return "";
+    if (/\/chat\/completions$/i.test(base)) return base;
+    return base + "/chat/completions";
+  }
+
+  async function sendChatRequest(cfg, messages, options) {
+    const opts = options || {};
+    if (!state.proxyReady && /^https?:$/.test(location.protocol)) {
+      state.proxyReady = await detectProxy();
+      updateModeHint();
+    }
+    const baseUrl = String(cfg.baseUrl || "").trim().replace(/\/+$/, "");
+    if (!baseUrl) throw new Error("请先填写 Base URL");
+    if (!cfg.model) throw new Error("请先填写模型名称");
+
+    const payload = {
+      model: cfg.model,
+      messages: messages,
+      temperature: Number(cfg.temperature) >= 0 ? Number(cfg.temperature) : 0.82,
+      max_tokens: opts.maxTokens || 6000,
+      stream: false
+    };
+    if (opts.jsonMode !== false) payload.response_format = { type: "json_object" };
+
+    const useProxy = state.proxyReady;
+    const url = useProxy ? "/api/chat" : endpointFor(baseUrl);
+    const body = useProxy
+      ? Object.assign({ baseUrl: baseUrl, apiKey: cfg.apiKey || "" }, payload)
+      : payload;
+    const headers = { "Content-Type": "application/json" };
+    if (!useProxy && cfg.apiKey) headers.Authorization = "Bearer " + cfg.apiKey;
+
+    const controller = new AbortController();
+    const timeout = setTimeout(function () { controller.abort(); }, opts.timeout || 240000);
+    let response;
+    try {
+      response = await fetch(url, {
+        method: "POST",
+        headers: headers,
+        body: JSON.stringify(body),
+        signal: controller.signal
+      });
+    } catch (err) {
+      clearTimeout(timeout);
+      if (err && err.name === "AbortError") {
+        throw new Error("请求超时。可以换一个更快的模型，或稍后重试。");
+      }
+      const crossOrigin = !useProxy && location.protocol === "file:";
+      throw new Error(
+        "网络请求失败" + (crossOrigin ? "（本地文件直接调用 API 可能被浏览器跨域拦截）" : "") +
+        "。请检查网络，或双击 start.bat 用本地服务打开后再试；也可以改用「复制提示词」。"
+      );
+    }
+    clearTimeout(timeout);
+
+    const rawText = await response.text();
+    let data = null;
+    try { data = JSON.parse(rawText); } catch (err) { /* not json */ }
+
+    if (!response.ok) {
+      let message = "";
+      if (data && data.error) message = data.error.message || data.error.code || "";
+      if (!message && data && data.message) message = data.message;
+      if (!message) message = rawText.slice(0, 260);
+      const apiError = new Error(message || ("HTTP " + response.status));
+      apiError.status = response.status;
+      apiError.raw = rawText;
+      throw apiError;
+    }
+
+    if (!data) throw new Error("模型返回的内容不是合法 JSON（HTTP 响应无法解析）");
+    const choice = data.choices && data.choices[0];
+    let content = choice && choice.message ? choice.message.content : "";
+    if (Array.isArray(content)) {
+      content = content.map(function (part) { return part && (part.text || part.content) || ""; }).join("");
+    }
+    if (!content && choice && choice.message) content = choice.message.reasoning_content || "";
+    if (!content && data.output_text) content = data.output_text;
+    if (!content && typeof data.response === "string") content = data.response;
+    if (content && typeof content === "object" && !Array.isArray(content)) {
+      content = JSON.stringify(content);
+    }
+    if (!content || !String(content).trim()) {
+      throw new Error("模型没有返回正文内容，请重试或换一个模型");
+    }
+    return String(content).trim();
+  }
+
+  async function callChat(cfg, messages, options) {
+    const opts = options || {};
+    let jsonMode = opts.jsonMode !== false;
+    let maxTokens = opts.maxTokens || 6000;
+    let attempts = 0;
+
+    while (attempts < 3) {
+      attempts++;
+      try {
+        return await sendChatRequest(cfg, messages, {
+          jsonMode: jsonMode,
+          maxTokens: maxTokens,
+          timeout: opts.timeout || 240000
+        });
+      } catch (err) {
+        const message = String((err && err.message) || "");
+        if (err && (err.status === 400 || err.status === 422) && jsonMode && /response_format|json_object|json mode/i.test(message)) {
+          jsonMode = false;
+          continue;
+        }
+        if (err && (err.status === 400 || err.status === 422) && maxTokens > 4096 && /max_tokens|maximum.*token|too large/i.test(message)) {
+          maxTokens = 4096;
+          jsonMode = false;
+          continue;
+        }
+        throw err;
+      }
+    }
+    throw new Error("请求未完成，请稍后重试");
+  }
+
+  function friendlyApiError(err) {
+    if (!err) return "生成失败，请重试";
+    const status = err.status;
+    const message = String(err.message || "");
+    if (status === 401 || status === 403) return "API Key 无效或没有该模型的权限。请到设置里检查 Key、模型名和账户余额。";
+    if (status === 402) return "账户余额不足，请充值或换一个模型。";
+    if (status === 429) return "请求太频繁或额度用完，等一会儿再试。";
+    if (status === 404) return "接口地址或模型名不正确（404）。请检查 Base URL 是否包含 /v1，以及模型名是否与控制台一致。";
+    if (status === 400) return "模型拒绝了这次请求：" + message.slice(0, 180);
+    if (/超时|timeout/i.test(message)) return message;
+    if (/跨域|网络请求失败|Failed to fetch|NetworkError/i.test(message)) return message;
+    return message ? message.slice(0, 220) : "生成失败，请重试";
+  }
+
+  /* ----------------------------------------------------------
+     Word regex & passage tokenizing
+     ---------------------------------------------------------- */
+
+  function wordVariants(word) {
+    const w = String(word || "").toLowerCase();
+    const set = new Set([w]);
+    if (!w || w.indexOf(" ") >= 0) return Array.from(set);
+
+    ["s", "es", "ed", "d", "ing", "ly", "er", "est", "ment", "ness", "ion", "ions", "ive", "ous", "al", "ity", "ities"].forEach(function (suffix) {
+      set.add(w + suffix);
+    });
+    if (w.endsWith("e")) {
+      set.add(w.slice(0, -1) + "ing");
+      set.add(w.slice(0, -1) + "ed");
+    }
+    if (w.endsWith("y")) {
+      const stem = w.slice(0, -1);
+      ["ies", "ied", "ier", "iest", "ily", "ying"].forEach(function (suffix) { set.add(stem + suffix); });
+    }
+    if (/[^aeiou][aeiou][^aeiouwy]$/.test(w)) {
+      const last = w.charAt(w.length - 1);
+      set.add(w + last + "ed");
+      set.add(w + last + "ing");
+      set.add(w + last + "er");
+      set.add(w + last + "est");
+    }
+    return Array.from(set).filter(Boolean);
+  }
+
+  function makeWordRegex(word) {
+    const key = String(word || "").toLowerCase();
+    if (WORD_RE_CACHE.has(key)) return WORD_RE_CACHE.get(key);
+    const variants = wordVariants(key)
+      .sort(function (a, b) { return b.length - a.length; })
+      .map(function (v) {
+        return v.replace(/[.*+?^${}()|[\]\\]/g, "\\$&").replace(/ /g, "\\s+");
+      });
+    let re;
+    try {
+      re = new RegExp("(?<![A-Za-z])(?:" + variants.join("|") + ")(?![A-Za-z])", "gi");
+    } catch (err) {
+      re = new RegExp("\\b(?:" + variants.join("|") + ")\\b", "gi");
+    }
+    WORD_RE_CACHE.set(key, re);
+    return re;
+  }
+
+  function autoMark(tokens, sourceWords, used) {
+    const pending = (sourceWords || []).filter(function (w) { return w && !used.has(w.word); });
+    if (!pending.length) return tokens;
+
+    const output = [];
+    tokens.forEach(function (token) {
+      if (token.type !== "text") {
+        output.push(token);
+        return;
+      }
+      let segments = [token];
+      pending.forEach(function (word) {
+        if (used.has(word.word)) return;
+        const re = makeWordRegex(word.word);
+        const next = [];
+        for (let i = 0; i < segments.length; i++) {
+          const seg = segments[i];
+          if (seg.type !== "text") { next.push(seg); continue; }
+          re.lastIndex = 0;
+          const match = re.exec(seg.text);
+          if (!match) { next.push(seg); continue; }
+          if (match.index > 0) next.push({ type: "text", text: seg.text.slice(0, match.index) });
+          next.push({ type: "word", base: word.word, surface: match[0] });
+          const rest = seg.text.slice(match.index + match[0].length);
+          if (rest) next.push({ type: "text", text: rest });
+          used.add(word.word);
+          break;
+        }
+        segments = next;
+      });
+      output.push.apply(output, segments);
+    });
+    return output;
+  }
+
+  function tokenizeParagraph(paragraph, sourceWords, used) {
+    const tokens = [];
+    const re = /\[\[([^\]|\n]{1,80})(?:\|([^\]\n]{1,80}))?\]\]/g;
+    let last = 0;
+    let match;
+    while ((match = re.exec(paragraph)) !== null) {
+      if (match.index > last) tokens.push({ type: "text", text: paragraph.slice(last, match.index) });
+      const base = cleanInline(match[1]).toLowerCase();
+      const surface = cleanInline(match[2] || match[1]);
+      tokens.push({ type: "word", base: base, surface: surface });
+      used.add(base);
+      last = match.index + match[0].length;
+    }
+    if (last < paragraph.length) tokens.push({ type: "text", text: paragraph.slice(last) });
+    if (!tokens.length) tokens.push({ type: "text", text: paragraph });
+    return autoMark(tokens, sourceWords, used);
+  }
+
+  function renderTokens(tokens) {
+    return tokens.map(function (token) {
+      if (token.type === "text") return esc(token.text);
+      return '<span class="target" data-base="' + esc(token.base) + '" data-surface="' + esc(token.surface) +
+        '" tabindex="0" role="button" aria-label="查看 ' + esc(token.base) + ' 的释义">' + esc(token.surface) + "</span>";
+    }).join("");
+  }
+
+  /* ----------------------------------------------------------
+     Article rendering
+     ---------------------------------------------------------- */
+
+  function articleWordCount(art) {
+    return countWords(art.passage);
+  }
+
+  function noteFor(word) {
+    if (!state.article) return null;
+    const key = String(word || "").toLowerCase();
+    return state.article.words.find(function (w) { return w.word === key; }) || null;
+  }
+
+  function renderArticle(art, meta) {
+    state.article = art;
+    state.meta = meta || {};
+    state.answers = {};
+    state.submitted = false;
+    state.cloze = false;
+    closePopover();
+
+    const sourceWords = state.meta.sourceWords || [];
+    const paragraphs = splitParagraphs(art.passage);
+    const used = new Set();
+
+    els.articleBody.innerHTML = paragraphs.map(function (paragraph, index) {
+      const tokens = tokenizeParagraph(paragraph, sourceWords, used);
+      let html = "<p>" + renderTokens(tokens) + "</p>";
+      if (art.translation[index]) {
+        html += '<div class="translation">' + esc(art.translation[index]) + "</div>";
+      }
+      return html;
+    }).join("");
+
+    els.artTitle.textContent = art.title;
+    els.artBadge.textContent = state.meta.demo ? "示例文章" : (state.meta.imported ? "导入文章" : "AI 生成");
+    els.artDate.textContent = fmtDate(art.createdAt || Date.now());
+
+    const wc = articleWordCount(art);
+    const minutes = Math.max(1, Math.ceil(wc / 200));
+    const metaItems = [
+      "约 " + wc + " 词",
+      paragraphs.length + " 段",
+      art.topic || "考研阅读",
+      "阅读 " + minutes + " 分钟"
+    ];
+    els.artMeta.innerHTML = metaItems.map(function (item) { return "<span>" + esc(item) + "</span>"; }).join("");
+
+    const total = sourceWords.length || art.words.length;
+    const usedCount = sourceWords.length
+      ? sourceWords.filter(function (w) { return used.has(w.word); }).length
+      : art.words.filter(function (w) { return used.has(w.word); }).length;
+    const missing = sourceWords.filter(function (w) { return !used.has(w.word); });
+    const pct = total ? Math.round((usedCount / total) * 100) : 0;
+
+    els.coverageBox.innerHTML =
+      '<div class="coverage-line"><span>目标词覆盖</span><div class="coverage-bar"><i style="width:' + pct + '%"></i></div><b>' +
+      usedCount + " / " + total + "</b></div>" +
+      (missing.length ? '<div class="missing-words">未自然入文：' + esc(missing.slice(0, 10).map(function (w) { return w.word; }).join("、")) + (missing.length > 10 ? " 等" : "") + "</div>" : "");
+
+    els.bilingualBtn.hidden = !art.translation.length;
+    els.bilingualBtn.setAttribute("aria-pressed", state.showTranslation ? "true" : "false");
+    els.articleView.classList.toggle("hide-translation", !state.showTranslation);
+    els.clozeBtn.setAttribute("aria-pressed", "false");
+
+    renderQuestions();
+    renderWordGrid();
+
+    els.emptyState.hidden = true;
+    els.articleView.hidden = false;
+    document.title = art.title + " · 词境";
+
+    if (window.innerWidth < 960) {
+      setTimeout(function () {
+        els.articleView.scrollIntoView({ behavior: "smooth", block: "start" });
+      }, 80);
+    }
+  }
+
+  function renderQuestions() {
+    const art = state.article;
+    const questions = art && art.questions ? art.questions : [];
+    els.questionsSection.hidden = !questions.length;
+    els.qCount.textContent = questions.length + " 题";
+
+    els.questions.innerHTML = questions.map(function (q, qi) {
+      const options = q.options.map(function (option, oi) {
+        return '<button class="q-option" type="button" data-q="' + qi + '" data-o="' + oi + '">' +
+          '<span class="q-letter">' + "ABCD".charAt(oi) + "</span>" +
+          "<span>" + esc(option) + "</span></button>";
+      }).join("");
+      return '<div class="question" data-q="' + qi + '">' +
+        '<p class="q-stem"><span class="q-num">' + (qi + 1) + "</span><span>" + esc(q.stem) + "</span></p>" +
+        '<div class="q-options">' + options + "</div>" +
+        '<div class="q-explain" hidden></div>' +
+        "</div>";
+    }).join("");
+
+    els.qCount.textContent = questions.length + " 题";
+    els.submitAnswers.disabled = false;
+    els.submitAnswers.hidden = !questions.length;
+    els.resetAnswers.hidden = true;
+    els.scoreLine.textContent = "";
+  }
+
+  function currentStatus(word) {
+    const record = state.stats.words[word];
+    return record && record.s ? record.s : "";
+  }
+
+  function renderWordGrid() {
+    const art = state.article;
+    if (!art) return;
+    const source = state.meta && state.meta.sourceWords && state.meta.sourceWords.length
+      ? state.meta.sourceWords
+      : art.words;
+
+    const notes = source.map(function (sw) {
+      return noteFor(sw.word) || {
+        word: sw.word,
+        phonetic: "",
+        pos: "",
+        meaning: sw.meaning || "",
+        collocation: "",
+        example: ""
+      };
+    });
+
+    els.wordGrid.innerHTML = notes.map(function (note) {
+      const status = currentStatus(note.word);
+      const statusButtons = Object.keys(STATUS_META).map(function (key) {
+        const meta = STATUS_META[key];
+        return '<button type="button" data-word="' + esc(note.word) + '" data-status="' + key + '" class="' +
+          (status === key ? meta.cls : "") + '">' + meta.label + "</button>";
+      }).join("");
+      return '<div class="word-card" data-status="' + esc(status) + '" data-word="' + esc(note.word) + '">' +
+        '<div class="word-card-top"><strong>' + esc(note.word) + "</strong><span class=\"phon\">" + esc(note.phonetic || "") + "</span></div>" +
+        '<div class="word-meaning">' + (note.pos ? '<span class="pos">' + esc(note.pos) + "</span>" : "") +
+        "<span>" + esc(note.meaning || "释义待补充") + "</span></div>" +
+        (note.collocation ? '<div class="colloc">' + esc(note.collocation) + "</div>" : "") +
+        (note.example ? '<p class="example">' + esc(note.example) + "</p>" : "") +
+        '<div class="status-row">' + statusButtons + "</div>" +
+        "</div>";
+    }).join("");
+  }
+
+  function setWordStatus(word, status) {
+    const key = String(word || "").toLowerCase();
+    if (!key) return;
+    const existing = state.stats.words[key];
+    if (existing && existing.s === status) {
+      delete state.stats.words[key];
+    } else {
+      state.stats.words[key] = {
+        s: status,
+        n: (existing && existing.n ? existing.n : 0) + 1,
+        t: Date.now()
+      };
+    }
+    saveJSON(STORE.stats, state.stats);
+    updateMiniStats();
+    renderWordGrid();
+    if (state.popWord === key) {
+      refreshPopoverStatus();
+    }
+  }
+
+  /* ----------------------------------------------------------
+     Popover
+     ---------------------------------------------------------- */
+
+  function showPopover(target) {
+    const base = target.getAttribute("data-base");
+    const note = noteFor(base);
+    const surface = target.getAttribute("data-surface") || base;
+    const status = currentStatus(base);
+
+    if (!note) {
+      els.popContent.innerHTML =
+        '<div class="pop-head"><strong>' + esc(base) + "</strong><span>" + esc(surface !== base ? "文中形式：" + surface : "") + "</span></div>" +
+        '<p class="pop-meaning">这篇文章里没有这个词的详细注释。可以回到词单补充释义后重新生成。</p>';
+    } else {
+      els.popContent.innerHTML =
+        '<div class="pop-head"><strong>' + esc(note.word) + "</strong><span>" + esc(note.phonetic || "") + "</span></div>" +
+        '<p class="pop-meaning">' + (note.pos ? '<span class="pos">' + esc(note.pos) + "</span> " : "") +
+        esc(note.meaning || "释义待补充") + "</p>" +
+        (note.collocation ? '<p class="pop-colloc">' + esc(note.collocation) + "</p>" : "") +
+        (note.example ? '<p class="pop-example">' + esc(note.example) + "</p>" : "") +
+        '<div class="pop-status"><span>读完后，这个词对你来说：</span>' +
+        Object.keys(STATUS_META).map(function (key) {
+          return '<button type="button" data-pop-status="' + key + '" class="' + (status === key ? STATUS_META[key].cls : "") + '">' + STATUS_META[key].label + "</button>";
+        }).join("") + "</div>";
+    }
+
+    els.wordPop.hidden = false;
+    els.popWord = base;
+    state.popTarget = target;
+
+    const rect = target.getBoundingClientRect();
+    const popRect = els.wordPop.getBoundingClientRect();
+    const margin = 12;
+    let left = rect.left + rect.width / 2 - popRect.width / 2;
+    left = Math.max(margin, Math.min(left, window.innerWidth - popRect.width - margin));
+    let top = rect.bottom + 9;
+    if (top + popRect.height > window.innerHeight - margin) {
+      top = Math.max(margin, rect.top - popRect.height - 9);
+    }
+    els.wordPop.style.left = left + "px";
+    els.wordPop.style.top = top + "px";
+    els.wordPop.style.setProperty("--arrow-x", Math.max(14, Math.min(rect.left + rect.width / 2 - left - 5, popRect.width - 24)) + "px");
+  }
+
+  function refreshPopoverStatus() {
+    const buttons = $$("[data-pop-status]", els.wordPop);
+    const status = currentStatus(state.popWord);
+    buttons.forEach(function (btn) {
+      btn.className = btn.getAttribute("data-pop-status") === status ? STATUS_META[btn.getAttribute("data-pop-status")].cls : "";
+    });
+  }
+
+  function closePopover() {
+    els.wordPop.hidden = true;
+    state.popWord = "";
+    state.popTarget = null;
+  }
+
+  /* ----------------------------------------------------------
+     Questions
+     ---------------------------------------------------------- */
+
+  function selectAnswer(qIndex, oIndex) {
+    if (state.submitted) return;
+    state.answers[qIndex] = oIndex;
+    const question = els.questions.querySelector('.question[data-q="' + qIndex + '"]');
+    if (!question) return;
+    $$(".q-option", question).forEach(function (btn) {
+      btn.classList.toggle("selected", Number(btn.getAttribute("data-o")) === oIndex);
+    });
+  }
+
+  function submitAnswers() {
+    const art = state.article;
+    if (!art || !art.questions.length) return;
+    const total = art.questions.length;
+    const answered = Object.keys(state.answers).length;
+    if (!answered) {
+      toast("先选一个答案再提交");
+      return;
+    }
+
+    let score = 0;
+    art.questions.forEach(function (q, qi) {
+      const selected = state.answers[qi];
+      if (selected === q.answer) score++;
+      const question = els.questions.querySelector('.question[data-q="' + qi + '"]');
+      if (!question) return;
+      $$(".q-option", question).forEach(function (btn) {
+        const oi = Number(btn.getAttribute("data-o"));
+        btn.disabled = true;
+        btn.classList.remove("selected");
+        if (oi === q.answer) btn.classList.add("correct");
+        if (oi === selected && selected !== q.answer) btn.classList.add("wrong");
+      });
+      const explain = $(".q-explain", question);
+      if (explain) {
+        explain.hidden = false;
+        explain.innerHTML = "<strong>答案 " + "ABCD".charAt(q.answer) + "</strong> " +
+          esc(q.explanation || "对照原文定位答案所在句。") +
+          (q.evidence ? '<span class="evidence">“' + esc(q.evidence) + "”</span>" : "");
+      }
+    });
+
+    state.submitted = true;
+    els.submitAnswers.disabled = true;
+    els.resetAnswers.hidden = false;
+    els.scoreLine.innerHTML = "答对 <strong>" + score + "</strong> / " + total +
+      (score === total ? " · 全对" : "");
+  }
+
+  function resetAnswers() {
+    state.answers = {};
+    state.submitted = false;
+    renderQuestions();
+    toast("已清空答案，可以再做一次");
+  }
+
+  /* ----------------------------------------------------------
+     History & stats
+     ---------------------------------------------------------- */
+
+  function getStreak() {
+    const days = new Set(state.stats.days || []);
+    if (!days.size) return 0;
+    const cursor = new Date();
+    cursor.setHours(0, 0, 0, 0);
+    if (!days.has(dateKey(cursor))) cursor.setDate(cursor.getDate() - 1);
+    let count = 0;
+    while (days.has(dateKey(cursor))) {
+      count++;
+      cursor.setDate(cursor.getDate() - 1);
+    }
+    return count;
+  }
+
+  function updateMiniStats() {
+    const streak = getStreak();
+    const bad = Object.keys(state.stats.words || {}).filter(function (word) {
+      const s = state.stats.words[word].s;
+      return s === "unknown" || s === "fuzzy";
+    }).length;
+    els.miniStats.innerHTML =
+      "<span>连续 <b>" + streak + "</b> 天</span>" +
+      "<span>已读 <b>" + (state.stats.total || 0) + "</b> 篇</span>" +
+      "<span>生词 <b>" + bad + "</b></span>";
+  }
+
+  function recordStudy() {
+    const day = dateKey();
+    if (!state.stats.days.includes(day)) state.stats.days.push(day);
+    state.stats.total = (state.stats.total || 0) + 1;
+    state.stats.days = state.stats.days.slice(-400);
+    saveJSON(STORE.stats, state.stats);
+    updateMiniStats();
+  }
+
+  function saveHistory(art, sourceWords, opts, imported) {
+    if (state.meta && state.meta.demo) return;
+    const entry = {
+      id: "a" + Date.now() + Math.random().toString(36).slice(2, 7),
+      createdAt: art.createdAt || Date.now(),
+      title: art.title,
+      topic: art.topic,
+      wordCount: articleWordCount(art),
+      sourceWords: sourceWords || [],
+      opts: opts || currentOptions(),
+      imported: !!imported,
+      article: art
+    };
+    state.history.unshift(entry);
+    state.history = state.history.slice(0, 30);
+    saveJSON(STORE.history, state.history);
+    recordStudy();
+    renderHistory();
+  }
+
+  function renderHistory() {
+    if (!state.history.length) {
+      els.historyList.innerHTML = '<div class="history-empty">还没有读过的文章。生成第一篇后会自动保存在这里。</div>';
+      els.historyCount.textContent = "";
+      return;
+    }
+    els.historyList.innerHTML = state.history.map(function (entry) {
+      return '<div class="history-item" data-id="' + esc(entry.id) + '">' +
+        '<div class="history-main" data-open="' + esc(entry.id) + '">' +
+        "<strong>" + esc(entry.title) + "</strong>" +
+        "<small>" + esc(fmtDateTime(entry.createdAt)) + " · " + (entry.wordCount || 0) + " 词 · " + esc(entry.topic || "考研阅读") + "</small>" +
+        "</div>" +
+        '<button class="history-open" type="button" data-open="' + esc(entry.id) + '">打开</button>' +
+        '<button class="history-del" type="button" data-del="' + esc(entry.id) + '">删除</button>' +
+        "</div>";
+    }).join("");
+    els.historyCount.textContent = "共 " + state.history.length + " 篇";
+  }
+
+  function openHistoryEntry(id) {
+    const entry = state.history.find(function (item) { return item.id === id; });
+    if (!entry) return;
+    if (!els.wordInput.value.trim()) {
+      setInputWords(entry.sourceWords || []);
+    }
+    renderArticle(entry.article, {
+      demo: false,
+      imported: entry.imported,
+      sourceWords: entry.sourceWords || []
+    });
+    closeModal(els.historyModal);
+    toast("已打开《" + entry.title + "》");
+  }
+
+  function deleteHistoryEntry(id) {
+    state.history = state.history.filter(function (item) { return item.id !== id; });
+    saveJSON(STORE.history, state.history);
+    renderHistory();
+  }
+
+  /* ----------------------------------------------------------
+     Settings
+     ---------------------------------------------------------- */
+
+  function activeProviderId(settings) {
+    const match = PROVIDERS.find(function (p) {
+      return p.baseUrl && p.baseUrl.replace(/\/+$/, "") === String(settings.baseUrl || "").replace(/\/+$/, "");
+    });
+    return match ? match.id : "custom";
+  }
+
+  function renderProviders(selectedId) {
+    els.providerRow.innerHTML = PROVIDERS.map(function (p) {
+      return '<button class="provider' + (p.id === selectedId ? " active" : "") + '" type="button" data-provider="' + p.id + '" title="' + esc(p.note) + '">' + esc(p.name) + "</button>";
+    }).join("");
+  }
+
+  function openSettings() {
+    const settings = state.settings;
+    els.baseUrl.value = settings.baseUrl || "";
+    els.modelName.value = settings.model || "";
+    els.apiKey.value = settings.apiKey || "";
+    els.apiKey.type = "password";
+    $("#toggleKey").textContent = "显示";
+    renderProviders(activeProviderId(settings));
+    els.connStatus.className = "conn-status";
+    els.connStatus.textContent = state.proxyReady
+      ? "本地服务已连接，可以绕过浏览器跨域限制。"
+      : "当前为浏览器直连模式；若测试失败，请用 start.bat 启动本地服务。";
+    openModal(els.settingsModal);
+    setTimeout(function () { els.apiKey.focus(); }, 60);
+  }
+
+  function chooseProvider(id) {
+    const provider = PROVIDERS.find(function (p) { return p.id === id; });
+    if (!provider) return;
+    renderProviders(id);
+    if (provider.id !== "custom") {
+      els.baseUrl.value = provider.baseUrl;
+      els.modelName.value = provider.model;
+    }
+    els.connStatus.className = "conn-status";
+    els.connStatus.textContent = provider.note + (provider.id === "ollama" ? " Key 可留空。" : "");
+    if (provider.id === "custom") {
+      els.baseUrl.focus();
+    } else {
+      els.apiKey.focus();
+    }
+  }
+
+  function formConfig() {
+    return {
+      provider: activeProviderId({ baseUrl: els.baseUrl.value, model: els.modelName.value }),
+      baseUrl: els.baseUrl.value.trim(),
+      model: els.modelName.value.trim(),
+      apiKey: els.apiKey.value.trim(),
+      temperature: state.settings.temperature
+    };
+  }
+
+  function saveSettings() {
+    const cfg = formConfig();
+    if (!cfg.baseUrl) { toast("请填写 Base URL"); els.baseUrl.focus(); return; }
+    if (!/^https?:\/\//i.test(cfg.baseUrl)) { toast("Base URL 需要以 http:// 或 https:// 开头"); els.baseUrl.focus(); return; }
+    if (!cfg.model) { toast("请填写模型名称"); els.modelName.focus(); return; }
+    state.settings = Object.assign({}, state.settings, cfg);
+    saveJSON(STORE.settings, state.settings);
+    closeModal(els.settingsModal);
+    toast("设置已保存");
+  }
+
+  async function testConnection() {
+    const cfg = formConfig();
+    if (!cfg.baseUrl || !cfg.model) {
+      els.connStatus.className = "conn-status bad";
+      els.connStatus.textContent = "先填写 Base URL 和模型名称。";
+      return;
+    }
+    const isLocal = /^https?:\/\/(localhost|127\.0\.0\.1)/i.test(cfg.baseUrl);
+    if (!cfg.apiKey && !isLocal) {
+      els.connStatus.className = "conn-status bad";
+      els.connStatus.textContent = "请先填写 API Key。";
+      return;
+    }
+    const btn = $("#testConn");
+    const old = btn.textContent;
+    btn.disabled = true;
+    btn.textContent = "测试中…";
+    els.connStatus.className = "conn-status";
+    els.connStatus.textContent = "正在连接 " + cfg.model + " …";
+
+    try {
+      const content = await callChat(cfg, [{ role: "user", content: "只回复两个字：可用" }], {
+        jsonMode: false,
+        maxTokens: 24,
+        timeout: 45000
+      });
+      els.connStatus.className = "conn-status ok";
+      els.connStatus.textContent = "连接成功 · " + cfg.model + " · 返回：" + cleanInline(content).slice(0, 40);
+    } catch (err) {
+      els.connStatus.className = "conn-status bad";
+      els.connStatus.textContent = friendlyApiError(err);
+    } finally {
+      btn.disabled = false;
+      btn.textContent = old;
+    }
+  }
+
+  /* ----------------------------------------------------------
+     Generate
+     ---------------------------------------------------------- */
+
+  function setBusy(busy) {
+    state.busy = busy;
+    els.generateBtn.classList.toggle("loading", busy);
+    els.generateBtn.disabled = busy || state.words.length === 0;
+    if (busy) {
+      els.generateBtn.innerHTML = '<span class="spinner"></span><span>正在生成…</span>';
+    } else {
+      els.generateBtn.innerHTML = GENERATE_BTN_HTML;
+    }
+  }
+
+  function startStatus() {
+    state.statusStart = Date.now();
+    els.genStatus.hidden = false;
+    els.genStatus.className = "gen-status";
+    const tips = [
+      "让单词在论点、转折和例证里各就各位。",
+      "覆盖全部目标词，同时保证句子像人写的。",
+      "读的时候，先猜词义，再看标注。",
+      "生成后可以切到「挖空」自测。"
+    ];
+    const tip = tips[Math.floor(Math.random() * tips.length)];
+    const tick = function () {
+      const sec = Math.floor((Date.now() - state.statusStart) / 1000);
+      els.genStatus.innerHTML =
+        '<div class="status-title"><span>正在织入语境…</span><span>' + sec + "s</span></div>" +
+        '<div class="status-sub">' + esc(tip) + " 通常需要 20–60 秒，请保持页面打开。</div>";
+    };
+    tick();
+    clearInterval(state.statusTimer);
+    state.statusTimer = setInterval(tick, 1000);
+  }
+
+  function stopStatus() {
+    clearInterval(state.statusTimer);
+    state.statusTimer = 0;
+  }
+
+  function showGenError(err) {
+    stopStatus();
+    const message = friendlyApiError(err);
+    state.lastError = message;
+    els.genStatus.hidden = false;
+    els.genStatus.className = "gen-status error";
+    els.genStatus.innerHTML =
+      '<div class="status-title"><span>这次没有生成成功</span><span>!</span></div>' +
+      '<div class="status-sub">' + esc(message) + "</div>" +
+      '<div class="status-actions"><button type="button" data-action="retry">重试</button><button type="button" data-action="prompt">改用提示词</button></div>';
+    const retry = $('[data-action="retry"]', els.genStatus);
+    const prompt = $('[data-action="prompt"]', els.genStatus);
+    if (retry) retry.addEventListener("click", generateArticle);
+    if (prompt) prompt.addEventListener("click", openPromptModal);
+  }
+
+  async function generateArticle() {
+    if (state.busy) return;
+    const parsed = parseWordList(els.wordInput.value);
+    if (!parsed.words.length) {
+      toast("先粘贴今天的单词");
+      els.wordInput.focus();
+      return;
+    }
+    state.words = parsed.words;
+    const opts = currentOptions();
+    const cfg = Object.assign({}, state.settings);
+    const isLocal = /^https?:\/\/(localhost|127\.0\.0\.1)/i.test(cfg.baseUrl || "");
+
+    if (!cfg.baseUrl || !cfg.model) {
+      toast("先完成模型设置");
+      openSettings();
+      return;
+    }
+    if (!cfg.apiKey && !isLocal) {
+      toast("还没有填写 API Key");
+      openSettings();
+      return;
+    }
+
+    setBusy(true);
+    startStatus();
+    try {
+      const prompt = buildPrompt(parsed.words, opts);
+      const maxTokens = Math.min(8192, (LENGTHS[opts.length] || LENGTHS.standard).maxTokens + Math.max(0, parsed.words.length - 20) * 110);
+      const content = await callChat(cfg, [
+        { role: "system", content: prompt.system },
+        { role: "user", content: prompt.user }
+      ], { jsonMode: true, maxTokens: maxTokens, timeout: 260000 });
+
+      const raw = parseJsonLoose(content);
+      const art = normalizeArticle(raw, parsed.words, opts);
+      art.createdAt = Date.now();
+      stopStatus();
+      els.genStatus.hidden = true;
+      renderArticle(art, { demo: false, imported: false, sourceWords: parsed.words });
+      saveHistory(art, parsed.words, opts, false);
+      toast("文章已生成 · 覆盖 " + parsed.words.length + " 个目标词");
+    } catch (err) {
+      showGenError(err);
+    } finally {
+      stopStatus();
+      setBusy(false);
+      refreshWordState();
+    }
+  }
+
+  /* ----------------------------------------------------------
+     Prompt / import modals
+     ---------------------------------------------------------- */
+
+  function openPromptModal() {
+    if (!state.words.length) {
+      toast("先粘贴今天的单词");
+      els.wordInput.focus();
+      return;
+    }
+    els.promptText.value = combinedPrompt(state.words, currentOptions());
+    openModal(els.promptModal);
+    setTimeout(function () {
+      els.promptText.focus();
+      els.promptText.select();
+      els.promptText.scrollTop = 0;
+    }, 60);
+  }
+
+  async function copyPrompt(showToast) {
+    if (!state.words.length) {
+      toast("先粘贴今天的单词");
+      return false;
+    }
+    const text = combinedPrompt(state.words, currentOptions());
+    const ok = await copyText(text);
+    if (showToast) {
+      toast(ok ? "提示词已复制。粘贴到任意 AI，生成后把 JSON 贴回来。" : "复制失败，请手动全选复制");
+    }
+    return ok;
+  }
+
+  function openImportModal() {
+    els.importText.value = "";
+    els.importStatus.className = "conn-status";
+    els.importStatus.textContent = "";
+    openModal(els.importModal);
+    setTimeout(function () { els.importText.focus(); }, 60);
+  }
+
+  function renderImported() {
+    const text = els.importText.value.trim();
+    if (!text) {
+      els.importStatus.className = "conn-status bad";
+      els.importStatus.textContent = "先把 AI 返回的 JSON 粘贴进来。";
+      return;
+    }
+    let raw;
+    try {
+      raw = parseJsonLoose(text);
+    } catch (err) {
+      els.importStatus.className = "conn-status bad";
+      els.importStatus.textContent = err.message;
+      return;
+    }
+    try {
+      const sourceWords = state.words.length
+        ? state.words
+        : (listOf(raw.words).map(function (w) {
+          return { word: cleanInline(w.word || w.term || "").toLowerCase(), meaning: cleanInline(w.meaning || w.definition || "") };
+        }).filter(function (w) { return w.word; }));
+      if (!state.words.length && sourceWords.length) {
+        setInputWords(sourceWords);
+      }
+      const opts = currentOptions();
+      const art = normalizeArticle(raw, sourceWords, opts);
+      art.createdAt = Date.now();
+      renderArticle(art, { demo: false, imported: true, sourceWords: sourceWords });
+      saveHistory(art, sourceWords, opts, true);
+      closeModal(els.importModal);
+      toast("已渲染导入的文章");
+    } catch (err) {
+      els.importStatus.className = "conn-status bad";
+      els.importStatus.textContent = err.message;
+    }
+  }
+
+  /* ----------------------------------------------------------
+     Export / print
+     ---------------------------------------------------------- */
+
+  function buildMarkdown() {
+    const art = state.article;
+    if (!art) return "";
+    const plain = stripMarkers(art.passage);
+    const paragraphs = splitParagraphs(plain);
+    const lines = [];
+    lines.push("# " + art.title);
+    lines.push("");
+    lines.push("> " + fmtDate(art.createdAt) + " · 约 " + countWords(art.passage) + " 词 · " + (art.topic || "考研阅读"));
+    lines.push("");
+    paragraphs.forEach(function (p) {
+      lines.push(p);
+      lines.push("");
+    });
+    if (art.translation.length) {
+      lines.push("## 参考译文");
+      lines.push("");
+      art.translation.forEach(function (t) { lines.push(t); lines.push(""); });
+    }
+    if (art.questions.length) {
+      lines.push("## 阅读理解");
+      lines.push("");
+      art.questions.forEach(function (q, i) {
+        lines.push("### " + (i + 1) + ". " + q.stem);
+        lines.push("");
+        q.options.forEach(function (o, oi) { lines.push("- " + "ABCD".charAt(oi) + ". " + o); });
+        lines.push("");
+        lines.push("**答案：" + "ABCD".charAt(q.answer) + "**");
+        if (q.explanation) lines.push("");
+        if (q.explanation) lines.push(q.explanation);
+        if (q.evidence) lines.push("");
+        if (q.evidence) lines.push("> " + q.evidence);
+        lines.push("");
+      });
+    }
+    if (art.words.length) {
+      lines.push("## 单词");
+      lines.push("");
+      art.words.forEach(function (w) {
+        lines.push("- **" + w.word + "** " + (w.phonetic || "") + " *" + (w.pos || "") + "* " + (w.meaning || ""));
+        if (w.collocation) lines.push("  - 搭配：" + w.collocation);
+        if (w.example) lines.push("  - 例句：" + w.example);
+      });
+    }
+    return lines.join("\n");
+  }
+
+  function exportMarkdown() {
+    if (!state.article) return;
+    const md = buildMarkdown();
+    downloadText("词境-" + dateKey() + "-" + safeFileName(state.article.title) + ".md", md);
+    toast("已导出 Markdown");
+  }
+
+  /* ----------------------------------------------------------
+     Modals
+     ---------------------------------------------------------- */
+
+  function openModal(modal) {
+    $$(".modal").forEach(function (m) { if (m !== modal) m.hidden = true; });
+    modal.hidden = false;
+    document.body.classList.add("modal-open");
+  }
+
+  function closeModal(modal) {
+    if (!modal) return;
+    modal.hidden = true;
+    if (!$$(".modal").some(function (m) { return !m.hidden; })) {
+      document.body.classList.remove("modal-open");
+    }
+  }
+
+  function closeAllModals() {
+    $$(".modal").forEach(function (m) { m.hidden = true; });
+    document.body.classList.remove("modal-open");
+  }
+
+  /* ----------------------------------------------------------
+     Demo & empty-state actions
+     ---------------------------------------------------------- */
+
+  function loadDemo() {
+    const art = normalizeArticle(clone(DEMO_ARTICLE), DEMO_WORDS, {
+      length: "standard",
+      topic: "auto",
+      translation: true,
+      questions: true
+    });
+    art.createdAt = Date.now();
+    setInputWords(DEMO_WORDS);
+    renderArticle(art, { demo: true, imported: false, sourceWords: DEMO_WORDS });
+    toast("示例已打开。生成自己的文章时会自动替换。");
+  }
+
+  function applySettingsToUI() {
+    const s = state.settings;
+    $$("#lengthSeg button").forEach(function (btn) {
+      btn.classList.toggle("active", btn.getAttribute("data-value") === (s.length || "standard"));
+    });
+    els.topicSelect.value = s.topic || "auto";
+    els.translationToggle.checked = s.translation !== false;
+    els.questionsToggle.checked = s.questions !== false;
+    state.showTranslation = s.translation !== false;
+  }
+
+  function saveUISettings() {
+    saveJSON(STORE.settings, state.settings);
+  }
+
+  /* ----------------------------------------------------------
+     Init & events
+     ---------------------------------------------------------- */
+
+  function bindEvents() {
+    els.wordInput.addEventListener("input", refreshWordState);
+    els.wordInput.addEventListener("keydown", function (e) {
+      if ((e.ctrlKey || e.metaKey) && e.key === "Enter") {
+        e.preventDefault();
+        generateArticle();
+      }
+    });
+
+    els.wordChips.addEventListener("click", function (e) {
+      const btn = e.target.closest("[data-remove]");
+      if (btn) removeWord(btn.getAttribute("data-remove"));
+    });
+
+    $("#sampleWordsBtn").addEventListener("click", function () {
+      setInputWords(DEMO_WORDS);
+      toast("已填入 21 个示例单词");
+    });
+
+    var pullBtn = $("#pullTodayBtn");
+    if (pullBtn) {
+      pullBtn.addEventListener("click", function () {
+        if (!window.CIJING_STUDY || typeof window.CIJING_STUDY.todayWords !== "function") {
+          toast("背词模块还没加载完，稍后再试");
+          return;
+        }
+        var words = window.CIJING_STUDY.todayWords(36);
+        if (!words.length) {
+          toast("今天还没有背词记录，先去「背单词」完成一轮");
+          return;
+        }
+        setInputWords(words);
+        toast("已填入今天背过的 " + words.length + " 个词");
+      });
+    }
+
+    $("#clearWordsBtn").addEventListener("click", function () {
+      els.wordInput.value = "";
+      refreshWordState();
+      els.wordInput.focus();
+    });
+
+    $("#fileInput").addEventListener("change", function (e) {
+      const file = e.target.files && e.target.files[0];
+      if (!file) return;
+      const reader = new FileReader();
+      reader.onload = function () {
+        const existing = els.wordInput.value.trim();
+        els.wordInput.value = (existing ? existing + "\n" : "") + String(reader.result || "");
+        refreshWordState();
+        toast("已导入 " + file.name);
+      };
+      reader.onerror = function () { toast("文件读取失败", "error"); };
+      reader.readAsText(file, "UTF-8");
+      e.target.value = "";
+    });
+
+    els.lengthSeg.addEventListener("click", function (e) {
+      const btn = e.target.closest("[data-value]");
+      if (!btn) return;
+      state.settings.length = btn.getAttribute("data-value");
+      $$("#lengthSeg button").forEach(function (b) { b.classList.toggle("active", b === btn); });
+      saveUISettings();
+    });
+
+    els.topicSelect.addEventListener("change", function () {
+      state.settings.topic = els.topicSelect.value;
+      saveUISettings();
+    });
+
+    els.translationToggle.addEventListener("change", function () {
+      state.settings.translation = els.translationToggle.checked;
+      state.showTranslation = els.translationToggle.checked;
+      if (state.article) {
+        els.bilingualBtn.setAttribute("aria-pressed", state.showTranslation ? "true" : "false");
+        els.articleView.classList.toggle("hide-translation", !state.showTranslation);
+      }
+      saveUISettings();
+    });
+
+    els.questionsToggle.addEventListener("change", function () {
+      state.settings.questions = els.questionsToggle.checked;
+      saveUISettings();
+    });
+
+    els.generateBtn.addEventListener("click", generateArticle);
+
+    $("#demoBtn").addEventListener("click", loadDemo);
+    $("#focusInputBtn").addEventListener("click", function () {
+      els.wordInput.scrollIntoView({ behavior: "smooth", block: "center" });
+      setTimeout(function () { els.wordInput.focus(); }, 350);
+    });
+    $("#brandHome").addEventListener("click", function (e) {
+      e.preventDefault();
+      window.scrollTo({ top: 0, behavior: "smooth" });
+    });
+
+    els.articleBody.addEventListener("click", function (e) {
+      const target = e.target.closest(".target");
+      if (!target) return;
+      if (target.classList.contains("cloze") && !target.classList.contains("revealed")) {
+        target.classList.add("revealed");
+        return;
+      }
+      showPopover(target);
+    });
+    els.articleBody.addEventListener("keydown", function (e) {
+      if (e.key !== "Enter" && e.key !== " ") return;
+      const target = e.target.closest(".target");
+      if (!target) return;
+      e.preventDefault();
+      if (target.classList.contains("cloze") && !target.classList.contains("revealed")) {
+        target.classList.add("revealed");
+        return;
+      }
+      showPopover(target);
+    });
+
+    els.popClose.addEventListener("click", closePopover);
+    els.wordPop.addEventListener("click", function (e) {
+      const btn = e.target.closest("[data-pop-status]");
+      if (!btn) return;
+      setWordStatus(state.popWord, btn.getAttribute("data-pop-status"));
+    });
+
+    els.bilingualBtn.addEventListener("click", function () {
+      state.showTranslation = !state.showTranslation;
+      els.articleView.classList.toggle("hide-translation", !state.showTranslation);
+      els.bilingualBtn.setAttribute("aria-pressed", state.showTranslation ? "true" : "false");
+    });
+
+    els.clozeBtn.addEventListener("click", function () {
+      state.cloze = !state.cloze;
+      els.clozeBtn.setAttribute("aria-pressed", state.cloze ? "true" : "false");
+      $$(".target", els.articleBody).forEach(function (el) {
+        el.classList.toggle("cloze", state.cloze);
+        el.classList.remove("revealed");
+      });
+      if (state.cloze) {
+        closePopover();
+        toast("已挖空：点击空格回忆，再点一次看释义");
+      }
+    });
+
+    els.exportBtn.addEventListener("click", exportMarkdown);
+    if (els.regenerateBtn) els.regenerateBtn.addEventListener("click", generateArticle);
+    $("#printBtn").addEventListener("click", function () { window.print(); });
+
+    els.questions.addEventListener("click", function (e) {
+      const btn = e.target.closest(".q-option");
+      if (!btn) return;
+      selectAnswer(Number(btn.getAttribute("data-q")), Number(btn.getAttribute("data-o")));
+    });
+    els.submitAnswers.addEventListener("click", submitAnswers);
+    els.resetAnswers.addEventListener("click", resetAnswers);
+
+    els.wordGrid.addEventListener("click", function (e) {
+      const btn = e.target.closest("[data-status]");
+      if (!btn) return;
+      setWordStatus(btn.getAttribute("data-word"), btn.getAttribute("data-status"));
+    });
+    els.addUnknownBtn.addEventListener("click", appendUnknownWords);
+
+    $("#settingsBtn").addEventListener("click", openSettings);
+    $("#historyBtn").addEventListener("click", function () {
+      renderHistory();
+      openModal(els.historyModal);
+    });
+    $("#themeBtn").addEventListener("click", toggleTheme);
+
+    els.providerRow.addEventListener("click", function (e) {
+      const btn = e.target.closest("[data-provider]");
+      if (btn) chooseProvider(btn.getAttribute("data-provider"));
+    });
+    $("#toggleKey").addEventListener("click", function () {
+      const isPassword = els.apiKey.type === "password";
+      els.apiKey.type = isPassword ? "text" : "password";
+      $("#toggleKey").textContent = isPassword ? "隐藏" : "显示";
+    });
+    $("#saveSettings").addEventListener("click", saveSettings);
+    $("#testConn").addEventListener("click", testConnection);
+
+    els.promptText.addEventListener("click", function () { els.promptText.select(); });
+    $("#copyPromptBtn").addEventListener("click", async function () {
+      await copyPrompt(true);
+      openPromptModal();
+    });
+    $("#copyPromptInModal").addEventListener("click", async function () {
+      const ok = await copyText(els.promptText.value);
+      toast(ok ? "已复制完整提示词" : "复制失败，请手动全选复制");
+    });
+    $("#promptImportBtn").addEventListener("click", function () {
+      closeModal(els.promptModal);
+      openImportModal();
+    });
+    $("#copyPromptInModal").addEventListener("dblclick", function () {
+      els.promptText.select();
+    });
+
+    $("#importJsonBtn").addEventListener("click", openImportModal);
+    $("#renderImport").addEventListener("click", renderImported);
+
+    els.historyList.addEventListener("click", function (e) {
+      const open = e.target.closest("[data-open]");
+      const del = e.target.closest("[data-del]");
+      if (open) openHistoryEntry(open.getAttribute("data-open"));
+      if (del) deleteHistoryEntry(del.getAttribute("data-del"));
+    });
+    $("#clearHistory").addEventListener("click", function () {
+      if (!state.history.length) return;
+      if (!window.confirm("清空全部阅读历史？单词标记与学习统计不会删除。")) return;
+      state.history = [];
+      saveJSON(STORE.history, state.history);
+      renderHistory();
+      toast("历史已清空");
+    });
+
+    $$(".close-modal").forEach(function (btn) {
+      btn.addEventListener("click", function () {
+        closeModal(btn.closest(".modal"));
+      });
+    });
+    $$(".modal").forEach(function (modal) {
+      modal.addEventListener("mousedown", function (e) {
+        if (e.target === modal) closeModal(modal);
+      });
+    });
+
+    document.addEventListener("keydown", function (e) {
+      if (e.key === "Escape") {
+        closePopover();
+        closeAllModals();
+      }
+    });
+    document.addEventListener("click", function (e) {
+      if (els.wordPop.hidden) return;
+      if (e.target.closest("#wordPop")) return;
+      if (e.target.closest(".target")) return;
+      closePopover();
+    });
+    window.addEventListener("scroll", function () {
+      if (!els.wordPop.hidden) closePopover();
+    }, { passive: true });
+    window.addEventListener("resize", function () {
+      if (!els.wordPop.hidden) closePopover();
+    });
+  }
+
+  function toggleTheme() {
+    const next = document.documentElement.getAttribute("data-theme") === "dark" ? "light" : "dark";
+    document.documentElement.setAttribute("data-theme", next);
+    saveJSON(STORE.theme, next);
+    const btn = $("#themeBtn");
+    btn.setAttribute("aria-label", next === "dark" ? "切换浅色模式" : "切换深色模式");
+    btn.setAttribute("title", next === "dark" ? "切换浅色模式" : "切换深色模式");
+  }
+
+  async function detectProxy() {
+    if (!/^https?:$/.test(location.protocol)) return false;
+    try {
+      const res = await fetch("/api/health", { cache: "no-store" });
+      if (!res.ok) return false;
+      const data = await res.json();
+      return !!(data && data.ok);
+    } catch (err) {
+      return false;
+    }
+  }
+
+  function updateModeHint() {
+    if (state.proxyReady) {
+      els.modeHint.textContent = "本地服务已连接 · Key 只保存在本机";
+    } else if (location.protocol === "file:") {
+      els.modeHint.textContent = "本地文件模式 · 如遇跨域，请用 start.bat 打开";
+    } else {
+      els.modeHint.textContent = "浏览器直连模式 · Key 只保存在本机";
+    }
+  }
+
+  async function init() {
+    const savedTheme = (function () {
+      try { return localStorage.getItem(STORE.theme); } catch (err) { return null; }
+    })();
+    const theme = savedTheme || (window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light");
+    document.documentElement.setAttribute("data-theme", theme);
+    const themeBtn = $("#themeBtn");
+    themeBtn.setAttribute("aria-label", theme === "dark" ? "切换浅色模式" : "切换深色模式");
+    themeBtn.setAttribute("title", theme === "dark" ? "切换浅色模式" : "切换深色模式");
+
+    applySettingsToUI();
+    updateMiniStats();
+    bindEvents();
+
+    let draft = "";
+    try { draft = localStorage.getItem(STORE.draft) || ""; } catch (err) { draft = ""; }
+    if (draft) els.wordInput.value = draft;
+    refreshWordState();
+    updateModeHint();
+
+    state.proxyReady = await detectProxy();
+    updateModeHint();
+
+    renderHistory();
+
+    if (/[?&]demo=1\b/.test(location.search)) {
+      loadDemo();
+    }
+  }
+
+  window.CIJING = {
+    setMode: function (mode) {
+      if (window.CIJING_STUDY && typeof window.CIJING_STUDY.setMode === "function") {
+        window.CIJING_STUDY.setMode(mode, true);
+      }
+    },
+    toast: toast,
+    fillWordList: function (words) {
+      if (!Array.isArray(words) || !words.length) return;
+      setInputWords(words.map(function (w) {
+        return { word: w.word, meaning: w.meaning || "" };
+      }));
+    },
+    getWords: function () { return state.words.slice(); }
+  };
+
+  if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", init);
+  } else {
+    init();
+  }
+})();

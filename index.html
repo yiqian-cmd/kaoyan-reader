@@ -1,0 +1,477 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="light">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <meta name="description" content="红宝书考研词汇：每天新学 100 词、按艾宾浩斯复习，再把当天单词读成一篇考研阅读。">
+  <title>词境 · 红宝书每日背词</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%23a63d2c'/%3E%3Cpath d='M19 19h26v6H19zm0 11h26v6H19zm0 11h17v6H19z' fill='%23fdf8ee'/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="styles.css">
+  <script src="redbook_words.js" defer></script>
+  <script src="app.js" defer></script>
+  <script src="study.js" defer></script>
+  <script src="sync-core.js" defer></script>
+  <script src="sync.js" defer></script>
+</head>
+<body>
+  <div class="page-glow" aria-hidden="true"></div>
+
+  <header class="topbar">
+    <a class="brand" href="#" id="brandHome" aria-label="词境首页">
+      <span class="seal" aria-hidden="true">词</span>
+      <span class="brand-text">
+        <strong>词境</strong>
+        <small>红宝书 · 每日背词与语境阅读</small>
+      </span>
+    </a>
+    <nav class="mode-switch" id="modeSwitch" role="tablist" aria-label="学习模式">
+      <button type="button" role="tab" data-mode="study" aria-selected="true" class="active">
+        <span class="mode-icon" aria-hidden="true">背</span>
+        <span class="mode-text"><b>背单词</b><i>艾宾浩斯 · 每日 100 新词</i></span>
+      </button>
+      <button type="button" role="tab" data-mode="read" aria-selected="false">
+        <span class="mode-icon" aria-hidden="true">读</span>
+        <span class="mode-text"><b>语境阅读</b><i>把单词读进真实语境</i></span>
+      </button>
+    </nav>
+    <div class="top-right">
+      <div class="mini-stats" id="miniStats" aria-live="polite"></div>
+      <button class="ghost-btn" id="planBtn" type="button">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h10"/><circle cx="19" cy="17.5" r="2.6"/></svg>
+        计划
+      </button>
+      <button class="icon-btn" id="themeBtn" type="button" aria-label="切换深色模式" title="切换深色模式">
+        <svg class="ic-moon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20.2 14.6A8.4 8.4 0 0 1 9.4 3.8 8.5 8.5 0 1 0 20.2 14.6Z"/></svg>
+        <svg class="ic-sun" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4.2"/><path d="M12 2v2.4M12 19.6V22M2 12h2.4M19.6 12H22M4.9 4.9l1.7 1.7M17.4 17.4l1.7 1.7M19.1 4.9l-1.7 1.7M6.6 17.4l-1.7 1.7"/></svg>
+      </button>
+      <button class="ghost-btn" id="historyBtn" type="button">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3.5 12a8.5 8.5 0 1 0 2.6-6.1"/><path d="M3.2 4.6v4.6h4.6"/><path d="M12 7.6V12l3 1.8"/></svg>
+        历史
+      </button>
+      <button class="ghost-btn" id="settingsBtn" type="button">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3.2"/><path d="M19.4 15a1.7 1.7 0 0 0 .34 1.87l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06A1.7 1.7 0 0 0 15 19.4a1.7 1.7 0 0 0-1 .6 1.7 1.7 0 0 0-.4 1.1V21a2 2 0 1 1-4 0v-.1A1.7 1.7 0 0 0 8.6 19.4a1.7 1.7 0 0 0-1.87.34l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.7 1.7 0 0 0 4.6 15a1.7 1.7 0 0 0-.6-1 1.7 1.7 0 0 0-1.1-.4H3a2 2 0 1 1 0-4h.1A1.7 1.7 0 0 0 4.6 8.6a1.7 1.7 0 0 0-.34-1.87l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.7 1.7 0 0 0 9 4.6a1.7 1.7 0 0 0 1-.6 1.7 1.7 0 0 0 .4-1.1V3a2 2 0 1 1 4 0v.1A1.7 1.7 0 0 0 15 4.6a1.7 1.7 0 0 0 1.87-.34l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.7 1.7 0 0 0 19.4 9c.13.35.35.66.64.9.3.24.68.38 1.06.4H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5.7Z"/></svg>
+        设置
+      </button>
+    </div>
+  </header>
+
+  <main class="layout" id="readLayout" hidden>
+    <aside class="panel input-panel">
+      <div class="panel-title">
+        <span class="kicker">TODAY'S LIST</span>
+        <h2>今日词单</h2>
+        <p>从背词模式取今天背过的词，或直接粘贴任意词单；一行一个，中文释义会一起保留。</p>
+      </div>
+
+      <div class="textarea-shell">
+        <textarea id="wordInput" spellcheck="false" autocomplete="off" placeholder="abandon 放弃&#10;ambiguous 模棱两可的&#10;compelling 令人信服的&#10;…"></textarea>
+        <div class="textarea-foot">
+          <span id="wordCount">0 个单词</span>
+          <span id="parseHint"></span>
+        </div>
+      </div>
+
+      <div class="input-links">
+        <button class="text-btn" id="pullTodayBtn" type="button">取今日背过的词</button>
+        <button class="text-btn" id="sampleWordsBtn" type="button">填入示例</button>
+        <button class="text-btn" id="clearWordsBtn" type="button">清空</button>
+        <label class="text-btn file-label">导入 txt<input type="file" id="fileInput" accept=".txt,.csv,text/plain" hidden></label>
+      </div>
+
+      <div class="word-chips" id="wordChips" aria-live="polite"></div>
+
+      <div class="options">
+        <div class="field">
+          <label>文章篇幅</label>
+          <div class="segmented" id="lengthSeg" role="group" aria-label="文章篇幅">
+            <button type="button" data-value="short">短 · 260</button>
+            <button type="button" data-value="standard" class="active">标准 · 350</button>
+            <button type="button" data-value="long">长 · 450</button>
+          </div>
+        </div>
+        <div class="field field-row">
+          <label for="topicSelect">话题方向</label>
+          <select id="topicSelect">
+            <option value="auto">自动选择</option>
+            <option value="科技与媒介">科技与媒介</option>
+            <option value="社会与生活">社会与生活</option>
+            <option value="教育与成长">教育与成长</option>
+            <option value="经济与商业">经济与商业</option>
+            <option value="环境与自然">环境与自然</option>
+            <option value="心理与行为">心理与行为</option>
+            <option value="文化与历史">文化与历史</option>
+          </select>
+        </div>
+        <div class="toggles">
+          <label class="switch">
+            <input type="checkbox" id="translationToggle" checked>
+            <span class="switch-track" aria-hidden="true"></span>
+            中文翻译
+          </label>
+          <label class="switch">
+            <input type="checkbox" id="questionsToggle" checked>
+            <span class="switch-track" aria-hidden="true"></span>
+            阅读理解题
+          </label>
+        </div>
+      </div>
+
+      <button class="primary-btn" id="generateBtn" type="button">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2.8 13.7 8l5.2 1.7-5.2 1.7L12 16.6l-1.7-5.2L5.1 9.7 10.3 8 12 2.8Z"/><path d="M18.8 15.2l.8 2.5 2.5.8-2.5.8-.8 2.5-.8-2.5-2.5-.8 2.5-.8.8-2.5Z"/></svg>
+        <span>生成今日阅读</span>
+        <kbd>Ctrl ↵</kbd>
+      </button>
+
+      <div class="gen-status" id="genStatus" hidden></div>
+
+      <div class="fallback">
+        <div class="fallback-copy">
+          <strong>没有 API Key？</strong>
+          <p>复制提示词到任意 AI，生成后再贴回来。</p>
+        </div>
+        <div class="fallback-actions">
+          <button class="tiny-btn" id="copyPromptBtn" type="button">复制提示词</button>
+          <button class="tiny-btn" id="importJsonBtn" type="button">粘贴结果</button>
+        </div>
+      </div>
+
+      <p class="privacy"><span class="privacy-dot" aria-hidden="true"></span><span id="modeHint">Key 只保存在本机浏览器</span></p>
+    </aside>
+
+    <section class="reader" id="reader" aria-live="polite">
+      <div class="empty" id="emptyState">
+        <div class="empty-art" aria-hidden="true">
+          <svg viewBox="0 0 260 170" fill="none">
+            <path d="M24 132c30-10 58-8 82 4 8 4 16 4 24 0 24-12 52-14 82-4" stroke="currentColor" stroke-opacity=".16" stroke-width="1.4"/>
+            <path d="M48 48c24-12 48-12 72 0v74c-24-12-48-12-72 0V48Z" fill="currentColor" fill-opacity=".05" stroke="currentColor" stroke-opacity=".22"/>
+            <path d="M120 48c24-12 48-12 72 0v74c-24-12-48-12-72 0V48Z" fill="currentColor" fill-opacity=".03" stroke="currentColor" stroke-opacity=".22"/>
+            <path d="M120 48v74" stroke="currentColor" stroke-opacity=".22"/>
+            <path d="M64 66c13-5 25-5 38 0M64 80c13-5 25-5 38 0M64 94c9-3 17-3 26 0M138 66c13-5 25-5 38 0M138 80c13-5 25-5 38 0M156 94c7-2 13-2 20 0" stroke="currentColor" stroke-opacity=".26" stroke-linecap="round"/>
+            <path d="M187 28l5 13 13 5-13 5-5 13-5-13-13-5 13-5 5-13Z" fill="#b23a2b" fill-opacity=".9"/>
+            <circle cx="52" cy="30" r="3" fill="#c99a3f" fill-opacity=".85"/>
+            <circle cx="222" cy="112" r="2.2" fill="#2f6b58" fill-opacity=".6"/>
+          </svg>
+        </div>
+        <span class="kicker">A READING A DAY</span>
+        <h2>今天的单词，<br>值得一个语境。</h2>
+        <p>把今日词单交给它，生成一篇覆盖全部单词的考研阅读，再顺手做 5 道题。词义、搭配、长难句，都在读的过程中留下痕迹。</p>
+        <ol class="steps">
+          <li><b>01</b><span>粘贴今日单词</span></li>
+          <li><b>02</b><span>生成语境文章</span></li>
+          <li><b>03</b><span>做题 · 标记生词</span></li>
+        </ol>
+        <div class="empty-actions">
+          <button class="primary-btn" id="demoBtn" type="button">先看一篇示例</button>
+          <button class="ghost-btn" id="focusInputBtn" type="button">去填词单</button>
+        </div>
+        <p class="empty-note">示例无需 API，打开即可读。</p>
+      </div>
+
+      <article class="article" id="articleView" hidden>
+        <div class="article-head">
+          <div class="badges">
+            <span class="badge" id="artBadge">AI 生成</span>
+            <span class="badge-ghost" id="artDate"></span>
+          </div>
+          <div class="article-actions">
+            <button class="tool-btn" id="bilingualBtn" type="button" aria-pressed="true" title="显示 / 隐藏逐段中文翻译">双语</button>
+            <button class="tool-btn" id="clozeBtn" type="button" aria-pressed="false" title="遮住目标词，点击空格回忆">挖空</button>
+            <button class="tool-btn" id="regenerateBtn" type="button" title="用同一份词单再生成一篇">换一篇</button>
+            <button class="tool-btn" id="exportBtn" type="button" title="导出 Markdown">导出</button>
+            <button class="tool-btn" id="printBtn" type="button" title="打印">打印</button>
+          </div>
+        </div>
+        <h2 class="article-title" id="artTitle"></h2>
+        <div class="article-meta" id="artMeta"></div>
+        <p class="article-tip">点击文中高亮词查看音标、释义与搭配；用「挖空」遮住目标词自测。</p>
+        <div class="article-body" id="articleBody"></div>
+        <div class="article-foot" id="coverageBox"></div>
+
+        <section class="questions" id="questionsSection" hidden>
+          <div class="section-heading">
+            <span class="kicker">COMPREHENSION</span>
+            <h3>阅读理解 <em id="qCount"></em></h3>
+            <p>先做题，再对答案。点击选项作答。</p>
+          </div>
+          <div id="questions"></div>
+          <div class="question-actions">
+            <button class="primary-btn small" id="submitAnswers" type="button">提交答案</button>
+            <button class="ghost-btn small" id="resetAnswers" type="button" hidden>再做一次</button>
+            <span id="scoreLine" aria-live="polite"></span>
+          </div>
+        </section>
+
+        <section class="word-section">
+          <div class="section-heading row">
+            <div>
+              <span class="kicker">WORD NOTES</span>
+              <h3>本篇单词</h3>
+              <p>读完后标记掌握程度；生词可以单独组成一篇复习阅读。</p>
+            </div>
+            <button class="ghost-btn small" id="addUnknownBtn" type="button">用生词复习</button>
+          </div>
+          <div class="word-grid" id="wordGrid"></div>
+        </section>
+      </article>
+    </section>
+  </main>
+
+  <!-- ======================= 背单词模式 ======================= -->
+  <main class="study" id="studyLayout" hidden>
+    <section class="study-head">
+      <div class="study-title">
+        <span class="kicker">EBBINGHAUS · 100 / DAY</span>
+        <h1>今日背词</h1>
+        <p id="studyDate"></p>
+      </div>
+      <div class="study-progress" id="studyProgress"></div>
+    </section>
+
+    <section class="study-grid">
+      <div class="panel study-card" id="studyCard">
+        <div class="study-stage" id="studyStage">
+          <div class="study-empty" id="studyEmpty">
+            <p>还没有开始今天的背诵。</p>
+          </div>
+        </div>
+        <div class="study-actions" id="studyActions"></div>
+      </div>
+
+      <aside class="panel study-side">
+        <div class="side-block">
+          <span class="kicker">TODAY</span>
+          <h3>今日任务</h3>
+          <ul class="task-list" id="taskList"></ul>
+        </div>
+        <div class="side-block">
+          <span class="kicker">CALENDAR</span>
+          <h3>打卡日历</h3>
+          <div class="heatmap" id="heatmap"></div>
+        </div>
+        <div class="side-block">
+          <span class="kicker">NEXT</span>
+          <h3>复习安排</h3>
+          <div class="review-plan" id="reviewPlan"></div>
+        </div>
+        <button class="primary-btn wide" id="studyToReadBtn" type="button">
+          用今天背的词生成阅读 →
+        </button>
+      </aside>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <span>词境 · 每天一篇，把单词读进语境里</span>
+    <span>词单与文章保存在本机浏览器 · 背词进度可选云同步</span>
+  </footer>
+
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+  <div class="word-pop" id="wordPop" hidden role="dialog" aria-label="单词释义">
+    <button class="pop-close" id="popClose" type="button" aria-label="关闭">×</button>
+    <div id="popContent"></div>
+  </div>
+
+  <!-- 设置 -->
+  <div class="modal" id="settingsModal" hidden>
+    <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="settingsTitle">
+      <div class="modal-head">
+        <div><span class="kicker">MODEL</span><h3 id="settingsTitle">模型设置</h3></div>
+        <button class="icon-btn close-modal" type="button" aria-label="关闭">×</button>
+      </div>
+      <p class="modal-note">支持 DeepSeek、智谱、硅基流动、Moonshot、OpenAI 以及任何兼容 OpenAI 接口的服务。填写后点「生成」即可。</p>
+      <div class="provider-row" id="providerRow"></div>
+      <div class="form-row">
+        <label for="baseUrl">Base URL</label>
+        <input id="baseUrl" type="url" spellcheck="false" placeholder="https://api.deepseek.com">
+      </div>
+      <div class="form-row">
+        <label for="modelName">模型</label>
+        <input id="modelName" type="text" spellcheck="false" placeholder="deepseek-chat">
+      </div>
+      <div class="form-row">
+        <label for="apiKey">API Key</label>
+        <div class="key-wrap">
+          <input id="apiKey" type="password" spellcheck="false" autocomplete="off" placeholder="sk-…">
+          <button id="toggleKey" type="button">显示</button>
+        </div>
+      </div>
+      <div class="conn-status" id="connStatus"></div>
+      <div class="modal-actions">
+        <button class="ghost-btn" id="testConn" type="button">测试连接</button>
+        <button class="primary-btn" id="saveSettings" type="button">保存设置</button>
+      </div>
+      <p class="fine">Key 只写入当前浏览器的 localStorage，不会发送到本应用之外的服务器；生成时才会随请求发给你填写的模型服务。公共电脑上请勿保存。</p>
+    </div>
+  </div>
+
+  <!-- 背词计划 -->
+  <div class="modal" id="planModal" hidden>
+    <div class="modal-card wide" role="dialog" aria-modal="true" aria-labelledby="planTitle">
+      <div class="modal-head">
+        <div><span class="kicker">PLAN</span><h3 id="planTitle">背词计划</h3></div>
+        <button class="icon-btn close-modal" type="button" aria-label="关闭">×</button>
+      </div>
+      <p class="modal-note">默认按「不背单词 · Learn」的思路：每天新学若干词，按艾宾浩斯间隔自动安排复习。修改后立即生效，已学进度不会丢失。</p>
+
+      <div class="plan-group">
+        <label class="plan-label">每日新学</label>
+        <div class="segmented" id="dailyNewSeg" role="group" aria-label="每日新学">
+          <button type="button" data-value="50">50 词</button>
+          <button type="button" data-value="100">100 词</button>
+          <button type="button" data-value="150">150 词</button>
+          <button type="button" data-value="200">200 词</button>
+        </div>
+      </div>
+
+      <div class="plan-group">
+        <label class="plan-label">复习间隔（天）</label>
+        <div class="plan-inputs" id="intervalInputs">
+          <input type="number" min="1" max="60" data-idx="0" value="1">
+          <input type="number" min="1" max="60" data-idx="1" value="2">
+          <input type="number" min="1" max="60" data-idx="2" value="4">
+          <input type="number" min="1" max="60" data-idx="3" value="7">
+          <input type="number" min="1" max="60" data-idx="4" value="15">
+          <input type="number" min="1" max="60" data-idx="5" value="30">
+        </div>
+        <p class="plan-hint">推荐 1 / 2 / 4 / 7 / 15 / 30，即常见的「1-2-4-7-15-30」记忆曲线。</p>
+      </div>
+
+      <div class="plan-group">
+        <label class="plan-label">学习顺序</label>
+        <div class="segmented" id="orderSeg" role="group" aria-label="学习顺序">
+          <button type="button" data-value="book">按书顺序</button>
+          <button type="button" data-value="frequency">真题高频优先</button>
+        </div>
+      </div>
+
+      <div class="plan-group">
+        <label class="plan-label">词库范围</label>
+        <div class="plan-checks" id="scopeChecks">
+          <label><input type="checkbox" value="必考词" checked> 必考词</label>
+          <label><input type="checkbox" value="基础词" checked> 基础词</label>
+          <label><input type="checkbox" value="超纲词"> 超纲词</label>
+        </div>
+      </div>
+
+      <div class="plan-group">
+        <label class="plan-label">背词模式</label>
+        <div class="plan-checks">
+          <label class="switch">
+            <input type="checkbox" id="spellingToggle" checked>
+            <span class="switch-track" aria-hidden="true"></span>
+            拼写检查（需要输入单词）
+          </label>
+        </div>
+      </div>
+
+      <div class="plan-group">
+        <label class="plan-label">跨设备同步</label>
+        <p class="plan-hint" id="syncPlanSummary">未开启。</p>
+        <div class="sync-actions">
+          <button class="ghost-btn" id="syncPlanOpen" type="button">同步设置</button>
+          <button class="ghost-btn" id="syncPlanNow" type="button">立即同步</button>
+        </div>
+      </div>
+
+      <p class="fine" id="bankStatus"></p>
+      <div class="modal-actions">
+        <button class="ghost-btn" id="resetPlan" type="button">重置进度</button>
+        <button class="primary-btn" id="savePlan" type="button">保存计划</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 云同步 -->
+  <div class="modal" id="syncModal" hidden>
+    <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="syncTitle">
+      <div class="modal-head">
+        <div><span class="kicker">SYNC</span><h3 id="syncTitle">跨设备同步</h3></div>
+        <button class="icon-btn close-modal" type="button" aria-label="关闭">×</button>
+      </div>
+      <p class="modal-note">背词进度通过你自己的 GitHub 私密 Gist 同步，不经过本应用的服务器。手机和电脑打开同一个网址、填同一个 GitHub Token，就会自动合并背词进度（不含 API Key 和阅读历史）。</p>
+      <details class="sync-help">
+        <summary>怎么获取 Token？</summary>
+        <ol>
+          <li>打开 GitHub → 头像 → Settings → Developer settings → Personal access tokens → Tokens (classic) → Generate new token (classic)。也可以直接打开 <a href="https://github.com/settings/tokens/new?scopes=gist&amp;description=cijing-sync" target="_blank" rel="noopener">Token 创建页</a>。</li>
+          <li>Note 随便填，Expiration 选一个期限，只勾选 <code>gist</code> 权限，生成后复制 <code>ghp_…</code>。</li>
+          <li>把 Token 粘贴到下面，点「保存并同步」。第一台设备会自动创建一个私密 Gist；第二台设备用同一个 Token，Gist ID 留空会自动找到它。</li>
+        </ol>
+      </details>
+      <div class="form-row">
+        <label for="syncToken">GitHub Token</label>
+        <div class="key-wrap">
+          <input id="syncToken" type="password" spellcheck="false" autocomplete="off" placeholder="ghp_… 或 github_pat_…">
+          <button id="toggleSyncToken" type="button">显示</button>
+        </div>
+      </div>
+      <div class="form-row">
+        <label for="syncGistId">Gist ID（可留空）</label>
+        <input id="syncGistId" type="text" spellcheck="false" autocomplete="off" placeholder="首次会自动创建；第二台设备可留空自动查找">
+      </div>
+      <div class="conn-status" id="syncStatus"></div>
+      <div class="modal-actions">
+        <button class="ghost-btn" id="syncDisconnect" type="button">断开同步</button>
+        <button class="ghost-btn" id="syncNow" type="button">立即同步</button>
+        <button class="primary-btn" id="syncSave" type="button">保存并同步</button>
+      </div>
+      <p class="fine">Token 只保存在当前浏览器的 localStorage，同步请求只发往 api.github.com；请勿在公共电脑保存。云端只保存背词计划与进度，不保存 API Key、阅读历史或文章。同一进度在两台设备上按「最后一次操作」合并；重置进度会同步清空。</p>
+    </div>
+  </div>
+
+  <!-- 提示词 -->
+  <div class="modal" id="promptModal" hidden>
+    <div class="modal-card wide" role="dialog" aria-modal="true" aria-labelledby="promptTitle">
+      <div class="modal-head">
+        <div><span class="kicker">NO KEY? NO PROBLEM</span><h3 id="promptTitle">用任意 AI 生成</h3></div>
+        <button class="icon-btn close-modal" type="button" aria-label="关闭">×</button>
+      </div>
+      <ol class="prompt-steps">
+        <li><b>1</b>复制下面的完整提示词</li>
+        <li><b>2</b>粘贴到 DeepSeek / Kimi / 豆包等任意 AI 对话</li>
+        <li><b>3</b>把 AI 返回的 JSON 整段贴回「粘贴结果」</li>
+      </ol>
+      <textarea class="prompt-text" id="promptText" readonly spellcheck="false"></textarea>
+      <div class="modal-actions">
+        <a class="ghost-btn" href="https://chat.deepseek.com" target="_blank" rel="noopener">打开 DeepSeek</a>
+        <button class="ghost-btn" id="promptImportBtn" type="button">粘贴结果</button>
+        <button class="primary-btn" id="copyPromptInModal" type="button">复制提示词</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 导入 -->
+  <div class="modal" id="importModal" hidden>
+    <div class="modal-card wide" role="dialog" aria-modal="true" aria-labelledby="importTitle">
+      <div class="modal-head">
+        <div><span class="kicker">IMPORT JSON</span><h3 id="importTitle">粘贴 AI 返回的 JSON</h3></div>
+        <button class="icon-btn close-modal" type="button" aria-label="关闭">×</button>
+      </div>
+      <p class="modal-note">带不带 <code>```json</code> 代码块都可以。只要能找到 JSON 对象，就会自动解析成阅读页。</p>
+      <textarea class="prompt-text" id="importText" placeholder='{"title":"…","passage":"…","translation":["…"],"words":[…],"questions":[…]}"'></textarea>
+      <div class="conn-status" id="importStatus"></div>
+      <div class="modal-actions">
+        <button class="ghost-btn close-modal" type="button">取消</button>
+        <button class="primary-btn" id="renderImport" type="button">渲染文章</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 历史 -->
+  <div class="modal" id="historyModal" hidden>
+    <div class="modal-card wide" role="dialog" aria-modal="true" aria-labelledby="historyTitle">
+      <div class="modal-head">
+        <div><span class="kicker">ARCHIVE</span><h3 id="historyTitle">读过的文章</h3></div>
+        <button class="icon-btn close-modal" type="button" aria-label="关闭">×</button>
+      </div>
+      <p class="modal-note">保存在本机，最多保留 30 篇。打开旧文章可以继续做题、标记单词。</p>
+      <div class="history-list" id="historyList"></div>
+      <div class="modal-actions">
+        <button class="text-btn danger" id="clearHistory" type="button">清空历史</button>
+        <span class="history-count" id="historyCount"></span>
+      </div>
+    </div>
+  </div>
+</body>
+</html>
