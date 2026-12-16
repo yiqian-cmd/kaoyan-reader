@@ -7,11 +7,11 @@
   <meta name="description" content="红宝书考研词汇：每天新学 100 词、按艾宾浩斯复习，再把当天单词读成一篇考研阅读。">
   <title>词境 · 红宝书每日背词</title>
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%23a63d2c'/%3E%3Cpath d='M19 19h26v6H19zm0 11h26v6H19zm0 11h17v6H19z' fill='%23fdf8ee'/%3E%3C/svg%3E">
-  <link rel="stylesheet" href="styles.css">
+  <link rel="stylesheet" href="styles.css?v=20261216g">
   <script src="redbook_words.js" defer></script>
-  <script src="app.js" defer></script>
-  <script src="study.js" defer></script>
-  <script src="sync-core.js" defer></script>
+  <script src="app.js?v=20261216g" defer></script>
+  <script src="study.js?v=20261216g" defer></script>
+  <script src="sync-core.js?v=20261216g" defer></script>
   <script src="sync.js" defer></script>
 </head>
 <body>
@@ -61,7 +61,7 @@
       <div class="panel-title">
         <span class="kicker">TODAY'S LIST</span>
         <h2>今日词单</h2>
-        <p>从背词模式取今天背过的词，或直接粘贴任意词单；一行一个，中文释义会一起保留。</p>
+        <p>「取今日任务词」会一次填入今天<b>要学的新词</b>和<b>到期的复习词</b>（已经背过的也包含在内，最多 400 个）；也可以粘贴任意词单，一行一个，中文释义会一起保留。</p>
       </div>
 
       <div class="textarea-shell">
@@ -73,7 +73,7 @@
       </div>
 
       <div class="input-links">
-        <button class="text-btn" id="pullTodayBtn" type="button">取今日背过的词</button>
+        <button class="text-btn" id="pullTodayBtn" type="button">取今日任务词</button>
         <button class="text-btn" id="sampleWordsBtn" type="button">填入示例</button>
         <button class="text-btn" id="clearWordsBtn" type="button">清空</button>
         <label class="text-btn file-label">导入 txt<input type="file" id="fileInput" accept=".txt,.csv,text/plain" hidden></label>
@@ -89,6 +89,17 @@
             <button type="button" data-value="standard" class="active">标准 · 350</button>
             <button type="button" data-value="long">长 · 450</button>
           </div>
+        </div>
+        <div class="field">
+          <label>每篇词数</label>
+          <div class="segmented" id="wordsPerSeg" role="group" aria-label="每篇词数">
+            <button type="button" data-value="20">20</button>
+            <button type="button" data-value="30">30</button>
+            <button type="button" data-value="50">50</button>
+            <button type="button" data-value="80" class="active">80</button>
+            <button type="button" data-value="0">全部</button>
+          </div>
+          <p class="field-hint" id="wordsPerHint">默认每篇最多 80 个：90 个词会分成 80 + 10 两篇，生成第一篇后会提示「生成下一篇」。</p>
         </div>
         <div class="field field-row">
           <label for="topicSelect">话题方向</label>
@@ -184,9 +195,17 @@
         </div>
         <h2 class="article-title" id="artTitle"></h2>
         <div class="article-meta" id="artMeta"></div>
-        <p class="article-tip">点击文中高亮词查看音标、释义与搭配；用「挖空」遮住目标词自测。</p>
+        <p class="article-tip">点击文中任意单词查看音标、释义与搭配；用「挖空」遮住目标词自测。</p>
         <div class="article-body" id="articleBody"></div>
         <div class="article-foot" id="coverageBox"></div>
+        <div class="batch-bar" id="batchBar" hidden>
+          <div class="batch-copy">
+            <span class="kicker">DAILY SET</span>
+            <strong id="batchTitle">今天的词分成 2 篇</strong>
+            <p id="batchHint">已生成第 1 篇，还剩 10 个词没读。</p>
+          </div>
+          <button class="primary-btn small" id="nextBatchBtn" type="button">生成下一篇（剩 10 词）</button>
+        </div>
 
         <section class="questions" id="questionsSection" hidden>
           <div class="section-heading">
@@ -255,7 +274,7 @@
           <div class="review-plan" id="reviewPlan"></div>
         </div>
         <button class="primary-btn wide" id="studyToReadBtn" type="button">
-          用今天背的词生成阅读 →
+          用今日任务词生成阅读 →
         </button>
       </aside>
     </section>
@@ -362,6 +381,11 @@
             <input type="checkbox" id="spellingToggle" checked>
             <span class="switch-track" aria-hidden="true"></span>
             拼写检查（需要输入单词）
+          </label>
+          <label class="switch">
+            <input type="checkbox" id="speakToggle" checked>
+            <span class="switch-track" aria-hidden="true"></span>
+            自动朗读（新词出现时读一遍）
           </label>
         </div>
       </div>

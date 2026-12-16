@@ -17,7 +17,8 @@
     intervals: [1, 2, 4, 7, 15, 30],
     order: "book",
     scopes: ["必考词", "基础词"],
-    spelling: false
+    spelling: false,
+    speak: true
   };
 
   const STATUS = {
@@ -112,7 +113,8 @@
     index: 0,
     revealed: false,
     session: null,
-    spellingValue: ""
+    spellingValue: "",
+    lastSpoken: ""
   };
 
   /* ---------- ordering ---------- */
@@ -135,8 +137,197 @@
     return orderedCache;
   }
 
+  /* ---------- 同义辨析：按相同词性 + 共享中文义项匹配，避免匹配到无关词 ---------- */
+  const SYN_POS_GROUP = {
+    n: "n", adj: "adj", adv: "adv", v: "v", vt: "v", vi: "v",
+    prep: "prep", conj: "conj", pron: "pron", num: "num",
+    art: "art", int: "int", aux: "aux", abbr: "abbr"
+  };
+  const SYN_POS_MARK = /(?:^|[\s；;，,。])((?:adj|adv|n|v|vt|vi|prep|conj|pron|num|art|int|aux|abbr)\.)\s*/gi;
+  let synIndex = null;
+  const synCache = new Map();
+
+  function synGlossTokens(text) {
+    const source = String(text || "").replace(/[（(][^）)]*[）)]/g, " ");
+    const parts = source.split(/[；;，,、。\/\s]+/).map(function (part) { return part.trim(); }).filter(Boolean);
+    const tokens = new Set();
+    parts.forEach(function (token) {
+      if (token.length < 2) return;
+      tokens.add(token);
+      const normalized = token.replace(/[的地得性化]+$/u, "");
+      if (normalized.length >= 2) tokens.add(normalized);
+    });
+    return tokens;
+  }
+
+  function synParseSections(meaning) {
+    const text = String(meaning || "");
+    const marks = [];
+    let match;
+    SYN_POS_MARK.lastIndex = 0;
+    while ((match = SYN_POS_MARK.exec(text)) !== null) {
+      const label = match[1];
+      const raw = label.slice(0, -1).toLowerCase();
+      marks.push({
+        group: SYN_POS_GROUP[raw] || raw,
+        label: label,
+        markerStart: match.index + match[0].indexOf(label),
+        end: SYN_POS_MARK.lastIndex
+      });
+    }
+    const rawSections = [];
+    if (!marks.length) {
+      rawSections.push({ group: "", label: "", text: text.trim() });
+    } else {
+      if (marks[0].markerStart > 0) {
+        const pre = text.slice(0, marks[0].markerStart).trim();
+        if (pre) rawSections.push({ group: "", label: "", text: pre });
+      }
+      marks.forEach(function (mark, index) {
+        const end = index + 1 < marks.length ? marks[index + 1].markerStart : text.length;
+        rawSections.push({ group: mark.group, label: mark.label, text: text.slice(mark.end, end).trim() });
+      });
+    }
+    const byGroup = new Map();
+    rawSections.forEach(function (section) {
+      if (!byGroup.has(section.group)) {
+        byGroup.set(section.group, {
+          group: section.group,
+          label: section.label,
+          rawTexts: [],
+          tokens: new Set()
+        });
+      }
+      const merged = byGroup.get(section.group);
+      if (section.text) merged.rawTexts.push(section.text);
+      synGlossTokens(section.text).forEach(function (token) { merged.tokens.add(token); });
+    });
+    return Array.from(byGroup.values()).map(function (section) {
+      return {
+        group: section.group,
+        label: section.label,
+        text: section.rawTexts.join("；"),
+        tokens: section.tokens
+      };
+    });
+  }
+
+  function buildSynIndex() {
+    const parsed = [];
+    const index = new Map();
+    BANK.forEach(function (row, rowIndex) {
+      const sections = synParseSections(row[1]);
+      parsed.push(sections);
+      sections.forEach(function (section) {
+        if (!section.group) return;
+        section.tokens.forEach(function (token) {
+          const key = section.group + "|" + token;
+          let list = index.get(key);
+          if (!list) {
+            list = [];
+            index.set(key, list);
+          }
+          if (list[list.length - 1] !== rowIndex) list.push(rowIndex);
+        });
+      });
+    });
+    synIndex = { parsed: parsed, index: index };
+  }
+
+  function findSynonym(item) {
+    if (!item || !item.w) return null;
+    const cacheKey = String(item.w).toLowerCase();
+    if (synCache.has(cacheKey)) return synCache.get(cacheKey);
+    if (!synIndex) buildSynIndex();
+    const rowIndex = typeof item.i === "number" ? item.i : -1;
+    const ownSections = synIndex.parsed[rowIndex];
+    if (!ownSections) {
+      synCache.set(cacheKey, null);
+      return null;
+    }
+    const scores = new Map();
+    ownSections.forEach(function (section) {
+      if (!section.group) return;
+      section.tokens.forEach(function (token) {
+        const list = synIndex.index.get(section.group + "|" + token) || [];
+        list.forEach(function (candidateIndex) {
+          if (candidateIndex === rowIndex || BANK[candidateIndex][0] === item.w) return;
+          scores.set(candidateIndex, (scores.get(candidateIndex) || 0) + token.length);
+        });
+      });
+    });
+    if (!scores.size) {
+      synCache.set(cacheKey, null);
+      return null;
+    }
+    const ranked = Array.from(scores.entries()).sort(function (a, b) {
+      if (b[1] !== a[1]) return b[1] - a[1];
+      const fa = Number(BANK[a[0]][4]) || 0;
+      const fb = Number(BANK[b[0]][4]) || 0;
+      if (fb !== fa) return fb - fa;
+      return String(BANK[a[0]][0]).localeCompare(String(BANK[b[0]][0]));
+    });
+    const bestIndex = ranked[0][0];
+    const candidate = BANK[bestIndex];
+    const candidateSections = synIndex.parsed[bestIndex];
+    const ownByGroup = {};
+    ownSections.forEach(function (section) {
+      if (section.group) ownByGroup[section.group] = section;
+    });
+    let bestSection = null;
+    let bestShared = [];
+    let bestWeight = -1;
+    candidateSections.forEach(function (section) {
+      if (!section.group) return;
+      const own = ownByGroup[section.group];
+      if (!own) return;
+      const shared = [];
+      let weight = 0;
+      section.tokens.forEach(function (token) {
+        if (own.tokens.has(token)) {
+          shared.push(token);
+          weight += token.length;
+        }
+      });
+      if (shared.length && weight > bestWeight) {
+        bestSection = section;
+        bestShared = shared;
+        bestWeight = weight;
+      }
+    });
+    if (!bestSection) {
+      synCache.set(cacheKey, null);
+      return null;
+    }
+    const clauses = bestSection.text.split(/[；;]/).map(function (clause) { return clause.trim(); }).filter(Boolean);
+    const picked = clauses.filter(function (clause) {
+      return bestShared.some(function (token) { return clause.indexOf(token) >= 0; });
+    });
+    const gloss = (picked.length ? picked : clauses).slice(0, 2).join("；") || bestSection.text;
+    const result = { word: String(candidate[0]), pos: bestSection.label || "", gloss: gloss };
+    synCache.set(cacheKey, result);
+    return result;
+  }
+
   function record(word) {
     return progress.words[word] || null;
+  }
+
+  function speakWord(word) {
+    const text = String(word || "").trim();
+    if (!text) return;
+    if (window.CIJING_SPEAK) {
+      window.CIJING_SPEAK(text);
+      return;
+    }
+    try {
+      if (!window.speechSynthesis || typeof window.SpeechSynthesisUtterance !== "function") return;
+      const utterance = new window.SpeechSynthesisUtterance(text);
+      utterance.lang = "en-US";
+      utterance.rate = 0.9;
+      window.speechSynthesis.cancel();
+      window.speechSynthesis.speak(utterance);
+    } catch (err) { /* ignore */ }
   }
 
   function isLearned(word) {
@@ -252,6 +443,7 @@
     state.index = 0;
     state.revealed = false;
     state.spellingValue = "";
+    state.lastSpoken = "";
     state.session = {
       plan: p,
       newSet: new Set(p.newWords),
@@ -275,6 +467,7 @@
     if (!saved || saved.date !== todayKey() || !Array.isArray(saved.queue) || !saved.queue.length) return false;
     state.queue = saved.queue;
     state.index = saved.index || 0;
+    state.lastSpoken = "";
     state.session = {
       plan: saved.plan || buildPlan(),
       newSet: new Set((saved.plan && saved.plan.newWords) || []),
@@ -389,6 +582,22 @@
 
     if (item.p) card.appendChild(el("div", "fc-phon", "[" + item.p + "]"));
 
+    const speakBtn = el("button", "fc-speak", "朗读");
+    speakBtn.type = "button";
+    speakBtn.title = "朗读单词";
+    speakBtn.setAttribute("aria-label", "朗读 " + item.w);
+    speakBtn.addEventListener("click", function (e) {
+      e.stopPropagation();
+      speakWord(item.w);
+    });
+    card.appendChild(speakBtn);
+
+    const speakKey = state.index + "|" + item.w;
+    if (plan.speak !== false && state.lastSpoken !== speakKey) {
+      state.lastSpoken = speakKey;
+      speakWord(item.w);
+    }
+
     card.appendChild(el("div", "fc-divider"));
 
     const meaning = el("div", "fc-meaning");
@@ -414,11 +623,9 @@
     card.appendChild(meaning);
 
     if (state.revealed) {
-      const others = BANK.filter(function (row) {
-        return row[3] === item.c && row[0] !== item.w && row[1] && row[1].indexOf(String(item.m || "").slice(0, 2)) >= 0;
-      }).slice(0, 1);
-      if (others.length) {
-        card.appendChild(el("div", "fc-example", "同义辨析：" + others[0][0] + " — " + others[0][1]));
+      const synonym = findSynonym(item);
+      if (synonym) {
+        card.appendChild(el("div", "fc-example", "同义辨析：" + synonym.word + " — " + synonym.pos + " " + synonym.gloss));
       }
     }
 
@@ -678,6 +885,7 @@
       input.checked = plan.scopes.indexOf(input.value) >= 0;
     });
     $("#spellingToggle").checked = !!plan.spelling;
+    $("#speakToggle").checked = plan.speak !== false;
     $("#bankStatus").textContent = "当前词库 " + BANK.length + " 词，已学 " + Object.keys(progress.words).length + " 词。";
 
     const modal = $("#planModal");
@@ -705,6 +913,7 @@
     plan.intervals = intervals;
     plan.scopes = scopes;
     plan.spelling = $("#spellingToggle").checked;
+    plan.speak = $("#speakToggle").checked;
     plan.updatedAt = Date.now();
 
     save(STORE.plan, plan);
@@ -738,46 +947,107 @@
   }
 
   /* ---------- bridge to reading mode ---------- */
-  function todayWords(limit) {
+  const TODAY_STATUS_RANK = { unknown: 0, fuzzy: 1, known: 2 };
+
+  function studiedTodayWords() {
     const today = todayKey();
-    const day = progress.days[today];
+    const list = Object.keys(progress.words).filter(function (w) {
+      const rec = progress.words[w];
+      return rec && rec.last === today;
+    });
+    list.sort(function (a, b) {
+      const ra = progress.words[a];
+      const rb = progress.words[b];
+      const pa = Object.prototype.hasOwnProperty.call(TODAY_STATUS_RANK, ra.lastStatus) ? TODAY_STATUS_RANK[ra.lastStatus] : 3;
+      const pb = Object.prototype.hasOwnProperty.call(TODAY_STATUS_RANK, rb.lastStatus) ? TODAY_STATUS_RANK[rb.lastStatus] : 3;
+      if (pa !== pb) return pa - pb;
+      const ta = Number(ra.updatedAt) || 0;
+      const tb = Number(rb.updatedAt) || 0;
+      if (ta !== tb) return ta - tb;
+      return a.localeCompare(b);
+    });
+    return list;
+  }
+
+  // 今天的任务词：优先用今天这次学习开始时保存的队列（新词 + 复习词），
+  // 这样即使已经背了一部分，阅读词单仍然包含今天原计划的全部新词和复习词。
+  function todayTaskPlan() {
+    const today = todayKey();
+    const saved = load(STORE.session, null);
+    if (saved && saved.date === today) {
+      if (saved.plan && (Array.isArray(saved.plan.reviews) || Array.isArray(saved.plan.newWords))) {
+        return {
+          reviews: Array.isArray(saved.plan.reviews) ? saved.plan.reviews : [],
+          newWords: Array.isArray(saved.plan.newWords) ? saved.plan.newWords : []
+        };
+      }
+      if (Array.isArray(saved.queue)) {
+        return { reviews: [], newWords: saved.queue };
+      }
+    }
+    const p = buildPlan();
+    return { reviews: p.reviews || [], newWords: p.newWords || [] };
+  }
+
+  function allTodayWords() {
     const picked = [];
     const seen = new Set();
-    // 生词优先
-    Object.keys(progress.words).forEach(function (w) {
-      const rec = progress.words[w];
-      if (rec.last === today && rec.lastStatus === "unknown" && !seen.has(w)) {
+    const task = todayTaskPlan();
+    // 先放今天的复习词，再放今天的新词（一次全部加入，不按是否背过拆分）
+    task.reviews.concat(task.newWords).forEach(function (w) {
+      if (!seen.has(w)) {
         seen.add(w);
         picked.push(w);
       }
     });
-    Object.keys(progress.words).forEach(function (w) {
-      const rec = progress.words[w];
-      if (rec.last === today && rec.lastStatus === "fuzzy" && !seen.has(w)) {
+    // 兜底：今天背过但不在当前任务里的词（例如中途改过计划），也补进来
+    studiedTodayWords().forEach(function (w) {
+      if (!seen.has(w)) {
         seen.add(w);
         picked.push(w);
       }
     });
-    const p = buildPlan();
-    p.newWords.forEach(function (w) {
-      if (!seen.has(w)) { seen.add(w); picked.push(w); }
-    });
-    return picked.slice(0, limit || 36).map(function (w) {
+    return picked;
+  }
+
+  const TODAY_WORD_LIMIT = 400;
+
+  function todayWords(limit) {
+    const max = limit == null ? TODAY_WORD_LIMIT : Math.max(1, Number(limit) || TODAY_WORD_LIMIT);
+    return allTodayWords().slice(0, max).map(function (w) {
       const item = BY_WORD.get(w);
       return { word: w, meaning: item ? item.m : "" };
     });
   }
 
+  function todayWordTotal() {
+    return allTodayWords().length;
+  }
+
+  function todayTaskCounts() {
+    const task = todayTaskPlan();
+    return {
+      reviews: task.reviews.length,
+      newWords: task.newWords.length,
+      total: allTodayWords().length
+    };
+  }
+
   function sendToReader() {
-    const words = todayWords(36);
+    const words = todayWords(TODAY_WORD_LIMIT);
     if (!words.length) {
-      alert("今天还没有背词记录，先完成一轮背诵。");
+      alert("今天没有需要背的新词或到期的复习词。可以先去「计划」调整每日新学量或词库范围。");
       return;
     }
     if (window.CIJING && typeof window.CIJING.fillWordList === "function") {
       window.CIJING.fillWordList(words);
       window.CIJING.setMode("read");
-      window.CIJING.toast("已填入今天背过的 " + words.length + " 个词，点「生成今日阅读」");
+      const total = todayWordTotal();
+      window.CIJING.toast(
+        total > words.length
+          ? "今天共有 " + total + " 个任务词，一次最多填入 " + words.length + " 个，已填入前 " + words.length + " 个"
+          : "已填入今天的新词和复习词，共 " + words.length + " 个，点「生成今日阅读」"
+      );
     }
   }
 
@@ -928,11 +1198,18 @@
     setMode: setMode,
     openPlan: openPlan,
     todayWords: todayWords,
+    todayWordTotal: todayWordTotal,
+    todayTaskCounts: todayTaskCounts,
+    todayWordLimit: TODAY_WORD_LIMIT,
     get plan() { return plan; },
     get progress() { return progress; },
     exportState: exportState,
     importState: importState,
     isSessionActive: isSessionActive,
+    findSynonym: function (word) {
+      const item = BY_WORD.get(String(word || "").toLowerCase());
+      return item ? findSynonym(item) : null;
+    },
     bank: BANK
   };
 

@@ -12,7 +12,8 @@
     intervals: [1, 2, 4, 7, 15, 30],
     order: "book",
     scopes: ["必考词", "基础词"],
-    spelling: false
+    spelling: false,
+    speak: true
   };
 
   function clone(value) {

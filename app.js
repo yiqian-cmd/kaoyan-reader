@@ -13,6 +13,7 @@
     settings: "cijing.settings.v1",
     history: "cijing.history.v1",
     stats: "cijing.stats.v1",
+    dict: "cijing.dict.v1",
     draft: "cijing.draft.v1",
     theme: "cijing.theme.v1"
   };
@@ -22,6 +23,11 @@
     standard: { label: "标准", words: 350, maxTokens: 6400 },
     long: { label: "长", words: 460, maxTokens: 8192 }
   };
+
+  // 一次取词的数量上限：今天的新词 + 复习词一次性全部放入（足够覆盖每日上限和到期复习）
+  const WORD_LIMIT = 400;
+  // 单篇文章最多容纳的目标词数（每篇超过这个数就自动分篇）
+  const BATCH_MAX = 100;
 
   const PROVIDERS = [
     {
@@ -90,7 +96,8 @@
     length: "standard",
     topic: "auto",
     translation: true,
-    questions: true
+    questions: true,
+    wordsPer: 80
   };
 
   const SYSTEM_PROMPT =
@@ -204,6 +211,242 @@ Reading well has always required effort. The question is whether we can [[retain
   });
 
   /* ----------------------------------------------------------
+     本地词库查词（阅读页任意单词点击）
+     ---------------------------------------------------------- */
+
+  const BANK_BY_WORD = new Map();
+  (Array.isArray(window.REDBOOK) ? window.REDBOOK : []).forEach(function (row) {
+    if (!Array.isArray(row)) return;
+    const key = String(row[0] || "").toLowerCase();
+    if (key && !BANK_BY_WORD.has(key)) BANK_BY_WORD.set(key, row);
+  });
+
+  const DICT_LOOKUP_CACHE = new Map();
+  const DICT_IRREGULAR = {
+    was: "be", were: "be", been: "be", am: "be", is: "be", are: "be",
+    had: "have", has: "have", did: "do", does: "do",
+    went: "go", gone: "go", came: "come", saw: "see", seen: "see",
+    took: "take", taken: "take", gave: "give", given: "give",
+    found: "find", thought: "think", brought: "bring", bought: "buy",
+    taught: "teach", caught: "catch", made: "make", said: "say",
+    told: "tell", felt: "feel", kept: "keep", left: "leave", lost: "lose",
+    meant: "mean", met: "meet", paid: "pay", sent: "send", spent: "spend",
+    built: "build", heard: "hear", held: "hold", stood: "stand",
+    understood: "understand", wrote: "write", written: "write",
+    spoke: "speak", spoken: "speak", broke: "break", broken: "break",
+    chose: "choose", chosen: "choose", drove: "drive", driven: "drive",
+    rose: "rise", risen: "rise", grew: "grow", grown: "grow",
+    knew: "know", known: "know", threw: "throw", thrown: "throw",
+    flew: "fly", flown: "fly", drew: "draw", drawn: "draw",
+    won: "win", began: "begin", begun: "begin", drank: "drink",
+    drunk: "drink", ran: "run", sat: "sit", sang: "sing", sung: "sing",
+    swam: "swim", swum: "swim", men: "man", women: "woman",
+    children: "child", feet: "foot", teeth: "tooth", mice: "mouse",
+    better: "good", best: "good", worse: "bad", worst: "bad"
+  };
+
+  const COMMON_GLOSS = {
+    a: "art. 一（个）；任一", an: "art. 一（个）；任一", the: "art. 这；那；这些；那些（定冠词）",
+    be: "v. 是；存在；成为", am: "v. 是（be 的第一人称单数现在式）", is: "v. 是（be 的第三人称单数现在式）",
+    are: "v. 是（be 的复数现在式）", was: "v. 是（be 的过去式单数）", were: "v. 是（be 的过去式复数）",
+    been: "v. be 的过去分词", being: "v. be 的现在分词；n. 存在",
+    have: "v. 有；拥有；经历", has: "v. 有（have 的第三人称单数现在式）", had: "v. 有（have 的过去式/过去分词）",
+    do: "v. 做；干；助动词", does: "v. 做（do 的第三人称单数现在式）", did: "v. 做（do 的过去式）",
+    i: "pron. 我", me: "pron. 我（宾格）", my: "pron. 我的", mine: "pron. 我的（东西）",
+    you: "pron. 你；你们", your: "pron. 你的；你们的", yours: "pron. 你的；你们的（东西）",
+    he: "pron. 他", him: "pron. 他（宾格）", his: "pron. 他的", she: "pron. 她",
+    her: "pron. 她（宾格）；她的", hers: "pron. 她的（东西）", it: "pron. 它", its: "pron. 它的",
+    we: "pron. 我们", us: "pron. 我们（宾格）", our: "pron. 我们的", ours: "pron. 我们的（东西）",
+    they: "pron. 他们；它们", them: "pron. 他们；它们（宾格）", their: "pron. 他们的", theirs: "pron. 他们的（东西）",
+    this: "pron. 这；这个", that: "pron. 那；那个；conj. 引导从句", these: "pron. 这些", those: "pron. 那些",
+    who: "pron. 谁", whom: "pron. 谁（宾格）", whose: "pron. 谁的", which: "pron. 哪一个；哪些",
+    what: "pron. 什么；所…的事物", where: "adv. 在哪里；在…的地方", when: "adv. 什么时候；conj. 当…时",
+    why: "adv. 为什么", how: "adv. 怎样；多么",
+    and: "conj. 和；并且", or: "conj. 或者；否则", but: "conj. 但是；除了", so: "conj. 所以；adv. 如此",
+    yet: "conj. 然而；adv. 还", nor: "conj. 也不", for: "prep. 为了；对于；conj. 因为",
+    if: "conj. 如果；是否", because: "conj. 因为", although: "conj. 虽然", though: "conj. 虽然；不过",
+    while: "conj. 当…时；虽然；而", whether: "conj. 是否；不管", as: "conj. 当…时；因为；像；prep. 作为",
+    than: "conj. 比", of: "prep. …的；由…组成；关于", to: "prep. 到；向；对于；动词不定式符号",
+    in: "prep. 在…里面；在…方面；adv. 进入", on: "prep. 在…上；关于；在…时候",
+    at: "prep. 在（某地/某时）；向", by: "prep. 由；通过；在…旁边；到…为止",
+    with: "prep. 和…一起；带有；用；随着", from: "prep. 从；来自；由于", into: "prep. 进入；变成",
+    onto: "prep. 到…上", over: "prep. 在…上方；超过；遍及", under: "prep. 在…下面；少于；在…情况下",
+    about: "prep. 关于；大约；adv. 大约", after: "prep./conj. 在…之后", before: "prep./conj. 在…之前",
+    between: "prep. 在…之间（两者）", among: "prep. 在…之间（三者以上）", through: "prep. 穿过；通过；经历",
+    during: "prep. 在…期间", without: "prep. 没有；不", within: "prep. 在…之内",
+    against: "prep. 反对；靠着；对抗", across: "prep. 横过；穿过；在…对面", along: "prep. 沿着",
+    around: "prep. 在…周围；大约", behind: "prep. 在…后面；落后于", below: "prep. 在…下面",
+    beside: "prep. 在…旁边", beyond: "prep. 超出；在…那边", near: "prep. 在…附近；adj. 近的",
+    off: "prep./adv. 离开；脱离；关闭", out: "adv. 出去；向外", up: "adv. 向上；起来", down: "adv. 向下",
+    per: "prep. 每；按照",
+    all: "adj./pron. 全部；所有", any: "adj./pron. 任何；一些", both: "adj./pron. 两者都",
+    each: "adj./pron. 每个", every: "adj. 每个；每隔", either: "adj./pron. 两者之一；也",
+    neither: "adj./pron. 两者都不", other: "adj./pron. 其他的；另一个", another: "adj./pron. 另一个；又一个",
+    some: "adj./pron. 一些；某个", many: "adj./pron. 许多", much: "adj./pron. 许多；adv. 非常",
+    more: "adj./adv. 更多；更", most: "adj./adv. 最多；大多数", few: "adj./pron. 很少的；少数",
+    fewer: "adj. 更少的", less: "adj./adv. 更少的；较少", least: "adj./adv. 最少的",
+    several: "adj./pron. 几个；若干", such: "adj. 这样的；如此的", own: "adj. 自己的；v. 拥有",
+    same: "adj. 相同的；同样的", different: "adj. 不同的；有差异的",
+    here: "adv. 这里；在这里", there: "adv. 那里；存在", now: "adv. 现在",
+    today: "adv./n. 今天；现今", tomorrow: "adv./n. 明天", yesterday: "adv./n. 昨天",
+    ago: "adv. 以前", soon: "adv. 不久；很快", always: "adv. 总是；一直", often: "adv. 经常",
+    sometimes: "adv. 有时", never: "adv. 从不；决不", usually: "adv. 通常", again: "adv. 再次；又",
+    also: "adv. 也；而且", too: "adv. 也；太", very: "adv. 非常", quite: "adv. 相当；很",
+    rather: "adv. 宁可；相当", just: "adv. 刚刚；只是；恰好", only: "adv. 只；仅仅",
+    even: "adv. 甚至；即使", still: "adv. 仍然；但是", already: "adv. 已经",
+    ever: "adv. 曾经；无论何时", once: "adv. 一次；曾经；conj. 一旦",
+    not: "adv. 不；没有", no: "adj./adv. 没有；不", yes: "adv. 是；对", cannot: "v. 不能；无法",
+    will: "modal v. 将；愿意；n. 意志", would: "modal v. 将会；愿意；过去常常",
+    shall: "modal v. 将；应该", should: "modal v. 应该；将会", can: "modal v. 能；可以",
+    could: "modal v. 能；可能；可以", may: "modal v. 可能；可以",
+    might: "modal v. 可能；可以（may 的过去式）", must: "modal v. 必须；一定",
+    one: "num./pron. 一；一个", two: "num. 二；两个", three: "num. 三；三个",
+    first: "adj./adv. 第一；首先", second: "adj./adv. 第二；其次；n. 秒",
+    last: "adj. 最后的；上一个；v. 持续", next: "adj./adv. 下一个；接下来",
+    people: "n. 人们；民族", person: "n. 人；个人", man: "n. 男人；人类", woman: "n. 女人",
+    child: "n. 孩子；儿童", world: "n. 世界", year: "n. 年；年度", day: "n. 天；日子；时期",
+    time: "n. 时间；次数；v. 计时", way: "n. 方法；道路；方向", thing: "n. 事情；东西",
+    life: "n. 生命；生活", idea: "n. 想法；主意；概念", question: "n. 问题；v. 询问；质疑",
+    use: "v./n. 使用；利用", help: "v./n. 帮助；有助于", record: "n. 记录；唱片；v. 记录",
+    parent: "n. 父亲或母亲；父母", app: "n. 应用程序", short: "adj. 短的；简短的；不足的",
+    long: "adj. 长的；长时间的；adv. 长久地", good: "adj. 好的；有益的", bad: "adj. 坏的；有害的",
+    free: "adj. 自由的；免费的；v. 释放", busy: "adj. 忙碌的；繁忙的",
+    lazy: "adj. 懒惰的；懒散的", thin: "adj. 薄的；瘦的；稀少的",
+    expensive: "adj. 昂贵的；花费高的", small: "adj. 小的；少的", big: "adj. 大的；重要的",
+    new: "adj. 新的；新近的", old: "adj. 老的；旧的", young: "adj. 年轻的",
+    high: "adj. 高的；高级的；adv. 高高地", low: "adj. 低的；矮的；adv. 低",
+    early: "adj./adv. 早的；早期的", late: "adj./adv. 迟的；晚期的",
+    important: "adj. 重要的；重大的", possible: "adj. 可能的；可行的"
+  };
+
+  function dictKey(value) {
+    return String(value || "").toLowerCase().replace(/[’']s$/u, "").replace(/^[^a-z]+|[^a-z]+$/g, "");
+  }
+
+  function dictBaseCandidates(word, maxDepth) {
+    const out = [];
+    const seen = new Set([word]);
+    let frontier = [word];
+    for (let depth = 0; depth < (maxDepth || 3); depth++) {
+      const next = [];
+      frontier.forEach(function (current) {
+        const candidates = [];
+        const add = function (candidate) {
+          if (!candidate || candidate.length < 2 || seen.has(candidate)) return;
+          seen.add(candidate);
+          candidates.push(candidate);
+        };
+        if (DICT_IRREGULAR[current]) add(DICT_IRREGULAR[current]);
+        if (current.endsWith("ies") && current.length > 4) add(current.slice(0, -3) + "y");
+        if (current.endsWith("ves")) { add(current.slice(0, -3) + "f"); add(current.slice(0, -3) + "fe"); }
+        if (current.endsWith("es")) add(current.slice(0, -2));
+        if (current.endsWith("s")) add(current.slice(0, -1));
+        if (current.endsWith("ied")) add(current.slice(0, -3) + "y");
+        if (current.endsWith("ier")) add(current.slice(0, -3) + "y");
+        if (current.endsWith("iest")) add(current.slice(0, -4) + "y");
+        if (current.endsWith("ed")) { add(current.slice(0, -2)); add(current.slice(0, -1)); }
+        if (current.endsWith("ing")) { add(current.slice(0, -3)); add(current.slice(0, -3) + "e"); }
+        if (current.endsWith("ly")) add(current.slice(0, -2));
+        if (current.endsWith("ily")) add(current.slice(0, -3) + "y");
+        if (current.endsWith("ally")) add(current.slice(0, -4));
+        if (current.endsWith("er")) { add(current.slice(0, -2)); add(current.slice(0, -1)); }
+        if (current.endsWith("est")) { add(current.slice(0, -3)); add(current.slice(0, -2)); }
+        if (current.endsWith("ion")) { add(current.slice(0, -3)); add(current.slice(0, -3) + "e"); }
+        if (current.endsWith("ation")) add(current.slice(0, -5));
+        if (current.endsWith("sion")) add(current.slice(0, -4));
+        if (current.endsWith("ive")) { add(current.slice(0, -3)); add(current.slice(0, -3) + "e"); }
+        if (current.endsWith("ity")) add(current.slice(0, -3));
+        if (current.endsWith("iness")) add(current.slice(0, -5) + "y");
+        if (current.endsWith("ment")) { add(current.slice(0, -4)); add(current.slice(0, -4) + "e"); }
+        ["ness", "ment", "ful", "less", "ous", "al", "able", "ible", "ize", "ise", "ify"].forEach(function (suffix) {
+          if (current.endsWith(suffix)) add(current.slice(0, -suffix.length));
+        });
+        const doubled = current.match(/^(.+?)([bcdfghjklmnpqrstvwxz])\2(ed|ing|er|est)$/);
+        if (doubled) {
+          add(doubled[1] + doubled[2]);
+          add(doubled[1] + doubled[2] + "e");
+        }
+        candidates.forEach(function (candidate) {
+          out.push(candidate);
+          next.push(candidate);
+        });
+      });
+      frontier = next;
+      if (!frontier.length) break;
+    }
+    return out;
+  }
+
+  function lookupBankRow(surface) {
+    const key = dictKey(surface);
+    if (!key) return null;
+    if (DICT_LOOKUP_CACHE.has(key)) return DICT_LOOKUP_CACHE.get(key);
+    let row = BANK_BY_WORD.get(key) || null;
+    if (!row) {
+      const candidates = dictBaseCandidates(key, 3);
+      for (let i = 0; i < candidates.length; i++) {
+        row = BANK_BY_WORD.get(candidates[i]) || null;
+        if (row) break;
+      }
+    }
+    DICT_LOOKUP_CACHE.set(key, row || null);
+    return row || null;
+  }
+
+  function parsePosMeaning(raw) {
+    const text = String(raw || "").trim();
+    const match = text.match(/^\s*((?:modal\s+v|adj|adv|n|vt|vi|v|prep|conj|pron|num|art|int|aux|abbr)\.)\s*/i);
+    if (!match) return { pos: "", meaning: text };
+    return { pos: match[1], meaning: text.slice(match[0].length) };
+  }
+
+  function bankRowToNote(row) {
+    if (!row) return null;
+    const parsed = parsePosMeaning(row[1]);
+    return {
+      word: String(row[0] || "").toLowerCase(),
+      phonetic: row[2] ? "[" + row[2] + "]" : "",
+      pos: parsed.pos,
+      meaning: parsed.meaning || String(row[1] || ""),
+      collocation: "",
+      example: "",
+      source: "bank"
+    };
+  }
+
+  function localWordNote(surface) {
+    const key = dictKey(surface);
+    if (!key) return null;
+    const row = lookupBankRow(key);
+    if (row) return bankRowToNote(row);
+    let commonKey = key;
+    let common = COMMON_GLOSS[key];
+    if (!common) {
+      const candidates = dictBaseCandidates(key, 3);
+      for (let i = 0; i < candidates.length; i++) {
+        if (COMMON_GLOSS[candidates[i]]) {
+          commonKey = candidates[i];
+          common = COMMON_GLOSS[commonKey];
+          break;
+        }
+      }
+    }
+    if (common) {
+      const parsed = parsePosMeaning(common);
+      return {
+        word: commonKey,
+        phonetic: "",
+        pos: parsed.pos,
+        meaning: parsed.meaning,
+        collocation: "",
+        example: "",
+        source: "common"
+      };
+    }
+    return null;
+  }
+
+  /* ----------------------------------------------------------
      State & DOM
      ---------------------------------------------------------- */
 
@@ -220,18 +463,21 @@ Reading well has always required effort. The question is whether we can [[retain
     proxyReady: false,
     showTranslation: true,
     cloze: false,
+    batch: null,
     toastTimer: 0,
     statusTimer: 0,
     statusStart: 0,
     popWord: "",
     popTarget: null,
-    lastError: ""
+    lastError: "",
+    dict: loadJSON(STORE.dict, {})
   };
 
   if (!state.stats || typeof state.stats !== "object") state.stats = { days: [], total: 0, words: {} };
   if (!Array.isArray(state.stats.days)) state.stats.days = [];
   if (!state.stats.words || typeof state.stats.words !== "object") state.stats.words = {};
   if (!Array.isArray(state.history)) state.history = [];
+  if (!state.dict || typeof state.dict !== "object" || Array.isArray(state.dict)) state.dict = {};
   if (!state.settings || typeof state.settings !== "object" || Array.isArray(state.settings)) {
     state.settings = clone(DEFAULT_SETTINGS);
   } else {
@@ -248,6 +494,8 @@ Reading well has always required effort. The question is whether we can [[retain
     parseHint: $("#parseHint"),
     wordChips: $("#wordChips"),
     lengthSeg: $("#lengthSeg"),
+    wordsPerSeg: $("#wordsPerSeg"),
+    wordsPerHint: $("#wordsPerHint"),
     topicSelect: $("#topicSelect"),
     translationToggle: $("#translationToggle"),
     questionsToggle: $("#questionsToggle"),
@@ -262,6 +510,10 @@ Reading well has always required effort. The question is whether we can [[retain
     artDate: $("#artDate"),
     artBadge: $("#artBadge"),
     coverageBox: $("#coverageBox"),
+    batchBar: $("#batchBar"),
+    batchTitle: $("#batchTitle"),
+    batchHint: $("#batchHint"),
+    nextBatchBtn: $("#nextBatchBtn"),
     questionsSection: $("#questionsSection"),
     questions: $("#questions"),
     qCount: $("#qCount"),
@@ -297,6 +549,7 @@ Reading well has always required effort. The question is whether we can [[retain
 
   const GENERATE_BTN_HTML = els.generateBtn.innerHTML;
   const WORD_RE_CACHE = new Map();
+  let dictLookupSeq = 0;
 
   /* ----------------------------------------------------------
      Utilities
@@ -339,6 +592,31 @@ Reading well has always required effort. The question is whether we can [[retain
   function cleanInline(value) {
     return String(value == null ? "" : value).replace(/\s+/g, " ").trim();
   }
+
+  function speakText(text) {
+    const value = String(text || "").trim();
+    if (!value) return;
+    try {
+      if (!("speechSynthesis" in window) || typeof window.SpeechSynthesisUtterance !== "function") return;
+      if (typeof window.speechSynthesis.cancel === "function") window.speechSynthesis.cancel();
+      const utterance = new window.SpeechSynthesisUtterance(value);
+      utterance.lang = "en-US";
+      utterance.rate = 0.9;
+      utterance.pitch = 1;
+      const voices = typeof window.speechSynthesis.getVoices === "function" ? window.speechSynthesis.getVoices() : [];
+      let voice = null;
+      for (let i = 0; i < voices.length; i++) {
+        const lang = String(voices[i].lang || "");
+        if (/^en[-_]/i.test(lang)) {
+          if (!voice || /^en[-_]US/i.test(lang)) voice = voices[i];
+        }
+      }
+      if (voice) utterance.voice = voice;
+      window.speechSynthesis.speak(utterance);
+    } catch (err) { /* 浏览器不支持朗读时忽略 */ }
+  }
+
+  window.CIJING_SPEAK = speakText;
 
   function cleanBlock(value) {
     return String(value == null ? "" : value)
@@ -532,9 +810,9 @@ Reading well has always required effort. The question is whether we can [[retain
     }
 
     let words = Array.from(map.values());
-    if (words.length > 80) {
-      ignored += words.length - 80;
-      words = words.slice(0, 80);
+    if (words.length > WORD_LIMIT) {
+      ignored += words.length - WORD_LIMIT;
+      words = words.slice(0, WORD_LIMIT);
     }
     return { words: words, ignored: ignored, duplicates: duplicates };
   }
@@ -546,6 +824,7 @@ Reading well has always required effort. The question is whether we can [[retain
   }
 
   function setInputWords(words) {
+    clearBatch();
     els.wordInput.value = wordsToText(words);
     refreshWordState();
   }
@@ -558,10 +837,11 @@ Reading well has always required effort. The question is whether we can [[retain
     const hints = [];
     if (parsed.duplicates) hints.push("合并 " + parsed.duplicates + " 个重复");
     if (parsed.ignored) hints.push("忽略 " + parsed.ignored + " 行");
-    els.parseHint.textContent = hints.length ? hints.join(" · ") : (parsed.words.length ? "最多 80 个" : "");
+    els.parseHint.textContent = hints.length ? hints.join(" · ") : (parsed.words.length ? "最多 " + WORD_LIMIT + " 个" : "");
 
     renderChips(parsed.words);
     els.generateBtn.disabled = parsed.words.length === 0 || state.busy;
+    updateWordsPerHint();
     saveDraftSoon();
   }
 
@@ -636,7 +916,11 @@ Reading well has always required effort. The question is whether we can [[retain
     opts = opts || {};
     const words = sourceWords || [];
     const length = LENGTHS[opts.length] || LENGTHS.standard;
-    const targetWords = words.length > 34 ? Math.max(length.words, 470) : length.words;
+    // 目标词越多，文章要写得越长，否则每个词只能硬塞一次
+    const scaled = Math.round(words.length * 9);
+    const targetWords = words.length > 34
+      ? Math.min(1000, Math.max(length.words, 470, scaled))
+      : length.words;
     const askTranslation = opts.translation !== false;
     const askQuestions = opts.questions !== false;
 
@@ -687,8 +971,74 @@ Reading well has always required effort. The question is whether we can [[retain
       length: state.settings.length || "standard",
       topic: state.settings.topic || "auto",
       translation: state.settings.translation !== false,
-      questions: state.settings.questions !== false
+      questions: state.settings.questions !== false,
+      wordsPer: Number(state.settings.wordsPer) || 0
     };
+  }
+
+  /* ----------------------------------------------------------
+     分篇：词多时一篇装不下，按每篇词数切成多篇
+     ---------------------------------------------------------- */
+
+  // 返回每篇切分后的词数组；wordsPer <= 0 表示「全部」，不超过单篇上限时放一篇，否则自动按上限拆篇
+  function splitIntoBatches(words, wordsPer) {
+    const list = Array.isArray(words) ? words : [];
+    if (!list.length) return [];
+    const requested = Number(wordsPer) || 0;
+    const size = requested > 0 ? Math.max(1, Math.min(requested, BATCH_MAX)) : Math.min(list.length, BATCH_MAX);
+    const batches = [];
+    for (let i = 0; i < list.length; i += size) batches.push(list.slice(i, i + size));
+    return batches;
+  }
+
+  function batchSize(wordsPer, total) {
+    const requested = Number(wordsPer) || 0;
+    if (requested > 0) return Math.max(1, Math.min(requested, BATCH_MAX));
+    return total > BATCH_MAX ? BATCH_MAX : Math.max(1, total);
+  }
+
+  function startBatch(words) {
+    const opts = currentOptions();
+    const batches = splitIntoBatches(words, opts.wordsPer);
+    state.batch = {
+      all: words.slice(),
+      batches: batches,
+      index: -1,
+      pendingIndex: null,
+      size: batchSize(opts.wordsPer, words.length)
+    };
+    return batches.length ? batches[0] : [];
+  }
+
+  function batchRemainingCount() {
+    if (!state.batch) return 0;
+    const remaining = state.batch.batches.slice(state.batch.index + 1);
+    return remaining.reduce(function (sum, batch) { return sum + batch.length; }, 0);
+  }
+
+  function clearBatch() {
+    state.batch = null;
+    if (els.batchBar) els.batchBar.hidden = true;
+  }
+
+  function renderBatchBar() {
+    if (!els.batchBar) return;
+    const batch = state.batch;
+    if (!batch || batch.batches.length <= 1 || batch.index < 0) {
+      els.batchBar.hidden = true;
+      return;
+    }
+    const total = batch.all.length;
+    const currentCount = batch.batches[batch.index] ? batch.batches[batch.index].length : 0;
+    const remaining = batchRemainingCount();
+    els.batchBar.hidden = false;
+    els.batchTitle.textContent = "今天的任务词已分成 " + batch.batches.length + " 篇";
+    els.batchHint.textContent = "当前第 " + (batch.index + 1) + " / " + batch.batches.length + " 篇，本篇 " + currentCount +
+      " 个词；今天共 " + total + " 个任务词" + (remaining ? "，还剩 " + remaining + " 个词没读。" : "，已全部生成完。") +
+      "（按当前词单顺序排，不会重复）";
+    els.nextBatchBtn.hidden = !remaining;
+    els.nextBatchBtn.disabled = !remaining || state.busy;
+    els.nextBatchBtn.textContent = "生成下一篇（剩 " + remaining + " 词）";
   }
 
   /* ----------------------------------------------------------
@@ -962,6 +1312,11 @@ Reading well has always required effort. The question is whether we can [[retain
     let jsonMode = opts.jsonMode !== false;
     let maxTokens = opts.maxTokens || 6000;
     let attempts = 0;
+    // 目标词多时输出会长，遇到「max_tokens 过大」就逐级下调，而不是一次性砍到 4096
+    const tokenLadder = [maxTokens, 8192, 4096].filter(function (value, index, list) {
+      return value > 0 && list.indexOf(value) === index;
+    });
+    let ladderIndex = 0;
 
     while (attempts < 3) {
       attempts++;
@@ -978,6 +1333,15 @@ Reading well has always required effort. The question is whether we can [[retain
           continue;
         }
         if (err && (err.status === 400 || err.status === 422) && maxTokens > 4096 && /max_tokens|maximum.*token|too large/i.test(message)) {
+          while (ladderIndex + 1 < tokenLadder.length) {
+            ladderIndex++;
+            const next = tokenLadder[ladderIndex];
+            if (next < maxTokens) {
+              maxTokens = next;
+              break;
+            }
+          }
+          if (maxTokens > 4096) continue;
           maxTokens = 4096;
           jsonMode = false;
           continue;
@@ -1103,9 +1467,28 @@ Reading well has always required effort. The question is whether we can [[retain
     return autoMark(tokens, sourceWords, used);
   }
 
+  function renderInlineText(text) {
+    const source = String(text || "");
+    const re = /[A-Za-z]+(?:['’][A-Za-z]+)*/g;
+    let html = "";
+    let last = 0;
+    let match;
+    while ((match = re.exec(source)) !== null) {
+      if (match.index > last) html += esc(source.slice(last, match.index));
+      const surface = match[0];
+      const row = lookupBankRow(surface);
+      const base = row ? String(row[0] || "").toLowerCase() : (dictKey(surface) || surface.toLowerCase());
+      html += '<span class="dict-word" data-base="' + esc(base) + '" data-surface="' + esc(surface) +
+        '" tabindex="0" role="button" aria-label="查看 ' + esc(base) + ' 的释义">' + esc(surface) + "</span>";
+      last = match.index + surface.length;
+    }
+    if (last < source.length) html += esc(source.slice(last));
+    return html;
+  }
+
   function renderTokens(tokens) {
     return tokens.map(function (token) {
-      if (token.type === "text") return esc(token.text);
+      if (token.type === "text") return renderInlineText(token.text);
       return '<span class="target" data-base="' + esc(token.base) + '" data-surface="' + esc(token.surface) +
         '" tabindex="0" role="button" aria-label="查看 ' + esc(token.base) + ' 的释义">' + esc(token.surface) + "</span>";
     }).join("");
@@ -1150,6 +1533,10 @@ Reading well has always required effort. The question is whether we can [[retain
     els.artBadge.textContent = state.meta.demo ? "示例文章" : (state.meta.imported ? "导入文章" : "AI 生成");
     els.artDate.textContent = fmtDate(art.createdAt || Date.now());
 
+    if (state.meta.batch && state.batch && state.batch.batches.length > 1) {
+      els.artBadge.textContent = "AI 生成 · 第 " + (state.batch.index + 1) + "/" + state.batch.batches.length + " 篇";
+    }
+
     const wc = articleWordCount(art);
     const minutes = Math.max(1, Math.ceil(wc / 200));
     const metaItems = [
@@ -1170,7 +1557,11 @@ Reading well has always required effort. The question is whether we can [[retain
     els.coverageBox.innerHTML =
       '<div class="coverage-line"><span>目标词覆盖</span><div class="coverage-bar"><i style="width:' + pct + '%"></i></div><b>' +
       usedCount + " / " + total + "</b></div>" +
-      (missing.length ? '<div class="missing-words">未自然入文：' + esc(missing.slice(0, 10).map(function (w) { return w.word; }).join("、")) + (missing.length > 10 ? " 等" : "") + "</div>" : "");
+      (missing.length ? '<div class="missing-words">未自然入文：' + esc(missing.slice(0, 10).map(function (w) { return w.word; }).join("、")) + (missing.length > 10 ? " 等" : "") + "</div>" : "") +
+      (state.batch && state.batch.batches.length > 1
+        ? '<div class="batch-note">本篇是今天的第 ' + (state.batch.index + 1) + " / " + state.batch.batches.length + " 篇，只包含 " +
+          total + " 个词；剩余的词用「生成下一篇」继续。</div>"
+        : "");
 
     els.bilingualBtn.hidden = !art.translation.length;
     els.bilingualBtn.setAttribute("aria-pressed", state.showTranslation ? "true" : "false");
@@ -1179,6 +1570,7 @@ Reading well has always required effort. The question is whether we can [[retain
 
     renderQuestions();
     renderWordGrid();
+    renderBatchBar();
 
     els.emptyState.hidden = true;
     els.articleView.hidden = false;
@@ -1283,33 +1675,51 @@ Reading well has always required effort. The question is whether we can [[retain
      Popover
      ---------------------------------------------------------- */
 
-  function showPopover(target) {
-    const base = target.getAttribute("data-base");
-    const note = noteFor(base);
-    const surface = target.getAttribute("data-surface") || base;
-    const status = currentStatus(base);
+  function canUseAI() {
+    const cfg = state.settings || {};
+    const isLocal = /^https?:\/\/(localhost|127\.0\.0\.1)/i.test(cfg.baseUrl || "");
+    return !!(cfg.baseUrl && cfg.model && (cfg.apiKey || isLocal));
+  }
 
-    if (!note) {
-      els.popContent.innerHTML =
-        '<div class="pop-head"><strong>' + esc(base) + "</strong><span>" + esc(surface !== base ? "文中形式：" + surface : "") + "</span></div>" +
-        '<p class="pop-meaning">这篇文章里没有这个词的详细注释。可以回到词单补充释义后重新生成。</p>';
-    } else {
-      els.popContent.innerHTML =
-        '<div class="pop-head"><strong>' + esc(note.word) + "</strong><span>" + esc(note.phonetic || "") + "</span></div>" +
-        '<p class="pop-meaning">' + (note.pos ? '<span class="pos">' + esc(note.pos) + "</span> " : "") +
-        esc(note.meaning || "释义待补充") + "</p>" +
-        (note.collocation ? '<p class="pop-colloc">' + esc(note.collocation) + "</p>" : "") +
-        (note.example ? '<p class="pop-example">' + esc(note.example) + "</p>" : "") +
-        '<div class="pop-status"><span>读完后，这个词对你来说：</span>' +
-        Object.keys(STATUS_META).map(function (key) {
-          return '<button type="button" data-pop-status="' + key + '" class="' + (status === key ? STATUS_META[key].cls : "") + '">' + STATUS_META[key].label + "</button>";
-        }).join("") + "</div>";
+  function sentenceForTarget(target) {
+    try {
+      const paragraph = target.closest("p");
+      const text = cleanInline(paragraph ? paragraph.textContent : "");
+      return text.length > 320 ? text.slice(0, 320) + "…" : text;
+    } catch (err) {
+      return "";
     }
+  }
 
-    els.wordPop.hidden = false;
-    els.popWord = base;
-    state.popTarget = target;
+  function popHeadHtml(word, phonetic, surface) {
+    const surfaceText = String(surface || "");
+    const showSurface = surfaceText && surfaceText.toLowerCase() !== String(word || "").toLowerCase();
+    return '<div class="pop-head"><strong>' + esc(word) + "</strong>" +
+      (phonetic ? "<span>" + esc(phonetic) + "</span>" : "") +
+      (showSurface ? '<span class="pop-surface">文中：' + esc(surfaceText) + "</span>" : "") +
+      '<button type="button" class="pop-speak" data-pop-speak="' + esc(word) + '" aria-label="朗读 ' + esc(word) + '">朗读</button></div>';
+  }
 
+  function renderPopoverNote(note, base, surface) {
+    const status = currentStatus(base);
+    els.popContent.innerHTML = popHeadHtml(note.word || base, note.phonetic || "", surface) +
+      '<p class="pop-meaning">' + (note.pos ? '<span class="pos">' + esc(note.pos) + "</span> " : "") +
+      esc(note.meaning || "释义待补充") + "</p>" +
+      (note.collocation ? '<p class="pop-colloc">' + esc(note.collocation) + "</p>" : "") +
+      (note.example ? '<p class="pop-example">' + esc(note.example) + "</p>" : "") +
+      '<div class="pop-status"><span>读完后，这个词对你来说：</span>' +
+      Object.keys(STATUS_META).map(function (key) {
+        return '<button type="button" data-pop-status="' + key + '" class="' + (status === key ? STATUS_META[key].cls : "") + '">' + STATUS_META[key].label + "</button>";
+      }).join("") + "</div>";
+  }
+
+  function renderPopoverMessage(word, surface, message, extraHtml) {
+    els.popContent.innerHTML = popHeadHtml(word, "", surface) +
+      '<p class="pop-meaning">' + message + "</p>" + (extraHtml || "");
+  }
+
+  function positionPopover(target) {
+    if (!target || els.wordPop.hidden) return;
     const rect = target.getBoundingClientRect();
     const popRect = els.wordPop.getBoundingClientRect();
     const margin = 12;
@@ -1324,6 +1734,77 @@ Reading well has always required effort. The question is whether we can [[retain
     els.wordPop.style.setProperty("--arrow-x", Math.max(14, Math.min(rect.left + rect.width / 2 - left - 5, popRect.width - 24)) + "px");
   }
 
+  async function fetchWordDefinition(base, surface, target) {
+    const context = sentenceForTarget(target);
+    const cfg = Object.assign({}, state.settings, { temperature: 0.2 });
+    const content = await callChat(cfg, [
+      { role: "system", content: "你是考研英语词典编辑。只输出合法 JSON，不要 Markdown 代码块或任何解释。" },
+      {
+        role: "user",
+        content: "单词：" + (surface || base) + "\n所在句子：" + (context || "（无上下文）") +
+          "\n请用中文给出该词在此句中的词性和释义，并补充音标、常见搭配和一个简短例句。只输出 JSON：" +
+          '{"word":"...","phonetic":"...","pos":"...","meaning":"...","collocation":"...","example":"..."}'
+      }
+    ], { jsonMode: true, maxTokens: 450, timeout: 45000 });
+    const data = parseJsonLoose(content);
+    if (!data || typeof data !== "object") throw new Error("AI 没有返回有效的词典数据");
+    const meaning = cleanInline(data.meaning || data.definition || data.chinese || data.zh || "");
+    if (!meaning) throw new Error("AI 没有返回释义");
+    return {
+      word: cleanInline(data.word || base).toLowerCase(),
+      phonetic: cleanInline(data.phonetic || data.ipa || data.pronunciation || ""),
+      pos: cleanInline(data.pos || data.part_of_speech || data.type || ""),
+      meaning: meaning,
+      collocation: cleanInline(data.collocation || data.phrase || data.collocations || ""),
+      example: cleanInline(data.example || data.example_sentence || data.sentence || ""),
+      source: "ai"
+    };
+  }
+
+  function showPopover(target) {
+    if (!target) return;
+    const rawBase = target.getAttribute("data-base") || "";
+    const base = dictKey(rawBase) || String(rawBase).toLowerCase();
+    const surface = target.getAttribute("data-surface") || base;
+    const note = noteFor(base) || localWordNote(base) || state.dict[base] || null;
+    const seq = ++dictLookupSeq;
+    els.wordPop.hidden = false;
+    state.popTarget = target;
+    state.popWord = note && note.word ? String(note.word).toLowerCase() : base;
+
+    if (note) {
+      renderPopoverNote(note, state.popWord, surface);
+      positionPopover(target);
+      return;
+    }
+
+    if (!canUseAI()) {
+      renderPopoverMessage(base, surface,
+        "本地词库没有收录这个词。可以在「设置」里配置模型后，用 AI 查询释义。",
+        '<div class="pop-status"><button type="button" data-pop-settings="1">去设置模型</button></div>');
+      positionPopover(target);
+      return;
+    }
+
+    renderPopoverMessage(base, surface, "本地词库未收录，正在用 AI 查询释义…", "");
+    positionPopover(target);
+    fetchWordDefinition(base, surface, target).then(function (result) {
+      if (seq !== dictLookupSeq || els.wordPop.hidden || state.popTarget !== target) return;
+      state.dict[base] = result;
+      if (result.word) state.dict[String(result.word).toLowerCase()] = result;
+      saveJSON(STORE.dict, state.dict);
+      state.popWord = String(result.word || base).toLowerCase();
+      renderPopoverNote(result, state.popWord, surface);
+      positionPopover(target);
+    }).catch(function (err) {
+      if (seq !== dictLookupSeq || els.wordPop.hidden || state.popTarget !== target) return;
+      const message = typeof friendlyApiError === "function" ? friendlyApiError(err) : String((err && err.message) || "查询失败");
+      renderPopoverMessage(base, surface, "AI 查询失败：" + esc(message),
+        '<div class="pop-status"><button type="button" data-pop-lookup="1">重试</button></div>');
+      positionPopover(target);
+    });
+  }
+
   function refreshPopoverStatus() {
     const buttons = $$("[data-pop-status]", els.wordPop);
     const status = currentStatus(state.popWord);
@@ -1333,6 +1814,7 @@ Reading well has always required effort. The question is whether we can [[retain
   }
 
   function closePopover() {
+    dictLookupSeq++;
     els.wordPop.hidden = true;
     state.popWord = "";
     state.popTarget = null;
@@ -1479,6 +1961,7 @@ Reading well has always required effort. The question is whether we can [[retain
   function openHistoryEntry(id) {
     const entry = state.history.find(function (item) { return item.id === id; });
     if (!entry) return;
+    clearBatch();
     if (!els.wordInput.value.trim()) {
       setInputWords(entry.sourceWords || []);
     }
@@ -1659,8 +2142,79 @@ Reading well has always required effort. The question is whether we can [[retain
       '<div class="status-actions"><button type="button" data-action="retry">重试</button><button type="button" data-action="prompt">改用提示词</button></div>';
     const retry = $('[data-action="retry"]', els.genStatus);
     const prompt = $('[data-action="prompt"]', els.genStatus);
-    if (retry) retry.addEventListener("click", generateArticle);
+    if (retry) retry.addEventListener("click", retryLastBatch);
     if (prompt) prompt.addEventListener("click", openPromptModal);
+  }
+
+  function ensureModelReady() {
+    const cfg = Object.assign({}, state.settings);
+    const isLocal = /^https?:\/\/(localhost|127\.0\.0\.1)/i.test(cfg.baseUrl || "");
+    if (!cfg.baseUrl || !cfg.model) {
+      toast("先完成模型设置");
+      openSettings();
+      return null;
+    }
+    if (!cfg.apiKey && !isLocal) {
+      toast("还没有填写 API Key");
+      openSettings();
+      return null;
+    }
+    return cfg;
+  }
+
+  async function requestArticle(words, opts) {
+    const cfg = ensureModelReady();
+    if (!cfg) return null;
+    const prompt = buildPrompt(words, opts);
+    // 目标词越多，需要的输出 token 越多；服务端不支持时会自动下调（见 callChat）
+    const maxTokens = Math.min(16000, (LENGTHS[opts.length] || LENGTHS.standard).maxTokens + Math.max(0, words.length - 20) * 120);
+    const content = await callChat(cfg, [
+      { role: "system", content: prompt.system },
+      { role: "user", content: prompt.user }
+    ], { jsonMode: true, maxTokens: maxTokens, timeout: 260000 });
+    const raw = parseJsonLoose(content);
+    const art = normalizeArticle(raw, words, opts);
+    art.createdAt = Date.now();
+    return art;
+  }
+
+  function batchLabel(batch, index) {
+    if (!batch || batch.batches.length <= 1) return "";
+    return "（第 " + ((index == null ? batch.index : index) + 1) + " / " + batch.batches.length + " 篇）";
+  }
+
+  async function runBatch(words, opts, targetIndex) {
+    const batch = state.batch;
+    const wanted = targetIndex == null ? (batch ? batch.index : 0) : targetIndex;
+    if (batch) batch.pendingIndex = wanted;
+    setBusy(true);
+    startStatus();
+    try {
+      const art = await requestArticle(words, opts);
+      if (!art) return false;
+      // 只有生成成功才把这一篇记为「当前篇」：失败时 index 不动，「重试/生成下一篇」会重试同一篇
+      if (batch) {
+        batch.index = wanted;
+        batch.pendingIndex = null;
+      }
+      stopStatus();
+      els.genStatus.hidden = true;
+      renderArticle(art, { demo: false, imported: false, sourceWords: words, batch: batch ? { index: wanted, total: batch.batches.length } : null });
+      saveHistory(art, words, opts, false);
+      renderBatchBar();
+      const rest = batchRemainingCount();
+      toast("文章已生成" + batchLabel(batch, wanted) + " · 覆盖 " + words.length + " 个目标词" +
+        (rest ? "，还剩 " + rest + " 词，点「生成下一篇」" : ""));
+      return true;
+    } catch (err) {
+      showGenError(err);
+      return false;
+    } finally {
+      stopStatus();
+      setBusy(false);
+      refreshWordState();
+      renderBatchBar();
+    }
   }
 
   async function generateArticle() {
@@ -1673,58 +2227,70 @@ Reading well has always required effort. The question is whether we can [[retain
     }
     state.words = parsed.words;
     const opts = currentOptions();
-    const cfg = Object.assign({}, state.settings);
-    const isLocal = /^https?:\/\/(localhost|127\.0\.0\.1)/i.test(cfg.baseUrl || "");
+    if (!ensureModelReady()) return;
+    const first = startBatch(parsed.words);
+    const totalBatches = state.batch ? state.batch.batches.length : 1;
+    if (totalBatches > 1) {
+      toast("今天共 " + parsed.words.length + " 个词，按每篇 " + state.batch.size + " 个分成 " + totalBatches + " 篇，先生成第 1 篇");
+    }
+    await runBatch(first, opts, 0);
+  }
 
-    if (!cfg.baseUrl || !cfg.model) {
-      toast("先完成模型设置");
-      openSettings();
+  async function generateNextBatch() {
+    if (state.busy || !state.batch) return;
+    const nextIndex = state.batch.index + 1;
+    const nextWords = state.batch.batches[nextIndex];
+    if (!nextWords) {
+      toast("今天的词已经全部生成完了");
+      renderBatchBar();
       return;
     }
-    if (!cfg.apiKey && !isLocal) {
-      toast("还没有填写 API Key");
-      openSettings();
+    await runBatch(nextWords, currentOptions(), nextIndex);
+  }
+
+  async function retryLastBatch() {
+    if (state.busy) return;
+    if (state.batch && state.batch.pendingIndex != null) {
+      const index = state.batch.pendingIndex;
+      const words = state.batch.batches[index];
+      if (words) {
+        return await runBatch(words, currentOptions(), index);
+      }
+    }
+    if (state.batch) return await generateNextBatch();
+    return await generateArticle();
+  }
+
+  async function regenerateCurrent() {
+    if (state.busy) return;
+    if (state.batch && state.batch.index >= 0 && state.batch.batches[state.batch.index]) {
+      // 分篇模式下「换一篇」只重写当前这一篇，不把整组词重来
+      await runBatch(state.batch.batches[state.batch.index], currentOptions(), state.batch.index);
       return;
     }
-
-    setBusy(true);
-    startStatus();
-    try {
-      const prompt = buildPrompt(parsed.words, opts);
-      const maxTokens = Math.min(8192, (LENGTHS[opts.length] || LENGTHS.standard).maxTokens + Math.max(0, parsed.words.length - 20) * 110);
-      const content = await callChat(cfg, [
-        { role: "system", content: prompt.system },
-        { role: "user", content: prompt.user }
-      ], { jsonMode: true, maxTokens: maxTokens, timeout: 260000 });
-
-      const raw = parseJsonLoose(content);
-      const art = normalizeArticle(raw, parsed.words, opts);
-      art.createdAt = Date.now();
-      stopStatus();
-      els.genStatus.hidden = true;
-      renderArticle(art, { demo: false, imported: false, sourceWords: parsed.words });
-      saveHistory(art, parsed.words, opts, false);
-      toast("文章已生成 · 覆盖 " + parsed.words.length + " 个目标词");
-    } catch (err) {
-      showGenError(err);
-    } finally {
-      stopStatus();
-      setBusy(false);
-      refreshWordState();
-    }
+    await generateArticle();
   }
 
   /* ----------------------------------------------------------
      Prompt / import modals
      ---------------------------------------------------------- */
 
+  function activeWords() {
+    if (state.batch) {
+      const index = state.batch.pendingIndex != null ? state.batch.pendingIndex : state.batch.index;
+      if (state.batch.batches[index]) return state.batch.batches[index];
+    }
+    return state.words;
+  }
+
   function openPromptModal() {
-    if (!state.words.length) {
+    const words = activeWords();
+    if (!words.length) {
       toast("先粘贴今天的单词");
       els.wordInput.focus();
       return;
     }
-    els.promptText.value = combinedPrompt(state.words, currentOptions());
+    els.promptText.value = combinedPrompt(words, currentOptions());
     openModal(els.promptModal);
     setTimeout(function () {
       els.promptText.focus();
@@ -1734,11 +2300,12 @@ Reading well has always required effort. The question is whether we can [[retain
   }
 
   async function copyPrompt(showToast) {
-    if (!state.words.length) {
+    const words = activeWords();
+    if (!words.length) {
       toast("先粘贴今天的单词");
       return false;
     }
-    const text = combinedPrompt(state.words, currentOptions());
+    const text = combinedPrompt(words, currentOptions());
     const ok = await copyText(text);
     if (showToast) {
       toast(ok ? "提示词已复制。粘贴到任意 AI，生成后把 JSON 贴回来。" : "复制失败，请手动全选复制");
@@ -1770,8 +2337,10 @@ Reading well has always required effort. The question is whether we can [[retain
       return;
     }
     try {
-      const sourceWords = state.words.length
-        ? state.words
+      const batch = state.batch;
+      const current = activeWords();
+      const sourceWords = current.length
+        ? current
         : (listOf(raw.words).map(function (w) {
           return { word: cleanInline(w.word || w.term || "").toLowerCase(), meaning: cleanInline(w.meaning || w.definition || "") };
         }).filter(function (w) { return w.word; }));
@@ -1781,10 +2350,23 @@ Reading well has always required effort. The question is whether we can [[retain
       const opts = currentOptions();
       const art = normalizeArticle(raw, sourceWords, opts);
       art.createdAt = Date.now();
-      renderArticle(art, { demo: false, imported: true, sourceWords: sourceWords });
+      if (batch) {
+        if (batch.pendingIndex != null) {
+          batch.index = batch.pendingIndex;
+          batch.pendingIndex = null;
+        }
+        if (batch.index < 0) batch.index = 0;
+      }
+      renderArticle(art, { demo: false, imported: true, sourceWords: sourceWords, batch: batch ? { index: batch.index, total: batch.batches.length } : null });
       saveHistory(art, sourceWords, opts, true);
       closeModal(els.importModal);
-      toast("已渲染导入的文章");
+      if (batch && batch.batches.length > 1) {
+        renderBatchBar();
+        toast("已渲染导入的文章" + batchLabel(batch, batch.index));
+      } else {
+        clearBatch();
+        toast("已渲染导入的文章");
+      }
     } catch (err) {
       els.importStatus.className = "conn-status bad";
       els.importStatus.textContent = err.message;
@@ -1894,10 +2476,33 @@ Reading well has always required effort. The question is whether we can [[retain
     $$("#lengthSeg button").forEach(function (btn) {
       btn.classList.toggle("active", btn.getAttribute("data-value") === (s.length || "standard"));
     });
+    if (els.wordsPerSeg) {
+      const current = String(Number(s.wordsPer) || 0);
+      $$("#wordsPerSeg button").forEach(function (btn) {
+        btn.classList.toggle("active", btn.getAttribute("data-value") === current);
+      });
+    }
+    updateWordsPerHint();
     els.topicSelect.value = s.topic || "auto";
     els.translationToggle.checked = s.translation !== false;
     els.questionsToggle.checked = s.questions !== false;
     state.showTranslation = s.translation !== false;
+  }
+
+  function updateWordsPerHint() {
+    if (!els.wordsPerHint) return;
+    const total = state.words.length;
+    const per = Number(state.settings.wordsPer) || 0;
+    if (!per) {
+      els.wordsPerHint.textContent = total > BATCH_MAX
+        ? "当前 " + total + " 个词，选「全部」会按每篇最多 " + BATCH_MAX + " 个分成 " + Math.ceil(total / BATCH_MAX) + " 篇。"
+        : "选「全部」时所有词放进同一篇；词多时可在上方选 20 / 30 / 50 / 80 分篇。";
+      return;
+    }
+    const size = Math.max(1, Math.min(per, BATCH_MAX));
+    els.wordsPerHint.textContent = total
+      ? "当前 " + total + " 个词，按每篇 " + size + " 个分成 " + Math.ceil(total / size) + " 篇，生成后点「生成下一篇」。"
+      : "默认每篇最多 " + size + " 个；词多时自动分篇，生成后点「生成下一篇」。";
   }
 
   function saveUISettings() {
@@ -1910,6 +2515,10 @@ Reading well has always required effort. The question is whether we can [[retain
 
   function bindEvents() {
     els.wordInput.addEventListener("input", refreshWordState);
+    els.wordInput.addEventListener("input", function () {
+      // 手动改动词单后，原来的分篇进度就失效了，避免「生成下一篇」用错词
+      if (state.batch) clearBatch();
+    });
     els.wordInput.addEventListener("keydown", function (e) {
       if ((e.ctrlKey || e.metaKey) && e.key === "Enter") {
         e.preventDefault();
@@ -1934,18 +2543,35 @@ Reading well has always required effort. The question is whether we can [[retain
           toast("背词模块还没加载完，稍后再试");
           return;
         }
-        var words = window.CIJING_STUDY.todayWords(36);
+        var limit = typeof window.CIJING_STUDY.todayWordLimit === "number" ? window.CIJING_STUDY.todayWordLimit : WORD_LIMIT;
+        var words = window.CIJING_STUDY.todayWords(limit);
         if (!words.length) {
-          toast("今天还没有背词记录，先去「背单词」完成一轮");
+          toast("今天没有要学的新词或到期的复习词，先去「计划」调整每日新学量或词库范围");
           return;
         }
         setInputWords(words);
-        toast("已填入今天背过的 " + words.length + " 个词");
+        var total = typeof window.CIJING_STUDY.todayWordTotal === "function" ? window.CIJING_STUDY.todayWordTotal() : words.length;
+        var counts = typeof window.CIJING_STUDY.todayTaskCounts === "function"
+          ? window.CIJING_STUDY.todayTaskCounts()
+          : { newWords: 0, reviews: 0 };
+        var perForToast = Number(state.settings.wordsPer) || 0;
+        var batchCount = splitIntoBatches(words, perForToast).length;
+        var batchNote = batchCount > 1
+          ? (perForToast > 0
+            ? "，按每篇 " + Math.min(perForToast, BATCH_MAX) + " 个分成 " + batchCount + " 篇"
+            : "，会按每篇最多 " + BATCH_MAX + " 个分成 " + batchCount + " 篇")
+          : "";
+        toast(
+          total > words.length
+            ? "今天共有 " + total + " 个任务词，一次最多填入 " + words.length + " 个，已填入前 " + words.length + " 个"
+            : "已一次填入今天的新词 " + (counts.newWords || 0) + " 个 + 复习词 " + (counts.reviews || 0) + " 个" + batchNote
+        );
       });
     }
 
     $("#clearWordsBtn").addEventListener("click", function () {
       els.wordInput.value = "";
+      clearBatch();
       refreshWordState();
       els.wordInput.focus();
     });
@@ -1973,6 +2599,19 @@ Reading well has always required effort. The question is whether we can [[retain
       saveUISettings();
     });
 
+    if (els.wordsPerSeg) {
+      els.wordsPerSeg.addEventListener("click", function (e) {
+        const btn = e.target.closest("[data-value]");
+        if (!btn) return;
+        state.settings.wordsPer = Number(btn.getAttribute("data-value")) || 0;
+        $$("#wordsPerSeg button").forEach(function (b) { b.classList.toggle("active", b === btn); });
+        saveUISettings();
+        updateWordsPerHint();
+        // 改了每篇词数后，旧的切分就不作数了
+        clearBatch();
+      });
+    }
+
     els.topicSelect.addEventListener("change", function () {
       state.settings.topic = els.topicSelect.value;
       saveUISettings();
@@ -1994,6 +2633,7 @@ Reading well has always required effort. The question is whether we can [[retain
     });
 
     els.generateBtn.addEventListener("click", generateArticle);
+    if (els.nextBatchBtn) els.nextBatchBtn.addEventListener("click", generateNextBatch);
 
     $("#demoBtn").addEventListener("click", loadDemo);
     $("#focusInputBtn").addEventListener("click", function () {
@@ -2006,7 +2646,7 @@ Reading well has always required effort. The question is whether we can [[retain
     });
 
     els.articleBody.addEventListener("click", function (e) {
-      const target = e.target.closest(".target");
+      const target = e.target.closest(".target, .dict-word");
       if (!target) return;
       if (target.classList.contains("cloze") && !target.classList.contains("revealed")) {
         target.classList.add("revealed");
@@ -2016,7 +2656,7 @@ Reading well has always required effort. The question is whether we can [[retain
     });
     els.articleBody.addEventListener("keydown", function (e) {
       if (e.key !== "Enter" && e.key !== " ") return;
-      const target = e.target.closest(".target");
+      const target = e.target.closest(".target, .dict-word");
       if (!target) return;
       e.preventDefault();
       if (target.classList.contains("cloze") && !target.classList.contains("revealed")) {
@@ -2028,6 +2668,22 @@ Reading well has always required effort. The question is whether we can [[retain
 
     els.popClose.addEventListener("click", closePopover);
     els.wordPop.addEventListener("click", function (e) {
+      const speakBtn = e.target.closest("[data-pop-speak]");
+      if (speakBtn) {
+        speakText(speakBtn.getAttribute("data-pop-speak"));
+        return;
+      }
+      const lookupBtn = e.target.closest("[data-pop-lookup]");
+      if (lookupBtn) {
+        if (state.popTarget) showPopover(state.popTarget);
+        return;
+      }
+      const settingsBtn = e.target.closest("[data-pop-settings]");
+      if (settingsBtn) {
+        closePopover();
+        openModal(els.settingsModal);
+        return;
+      }
       const btn = e.target.closest("[data-pop-status]");
       if (!btn) return;
       setWordStatus(state.popWord, btn.getAttribute("data-pop-status"));
@@ -2053,7 +2709,7 @@ Reading well has always required effort. The question is whether we can [[retain
     });
 
     els.exportBtn.addEventListener("click", exportMarkdown);
-    if (els.regenerateBtn) els.regenerateBtn.addEventListener("click", generateArticle);
+    if (els.regenerateBtn) els.regenerateBtn.addEventListener("click", regenerateCurrent);
     $("#printBtn").addEventListener("click", function () { window.print(); });
 
     els.questions.addEventListener("click", function (e) {
@@ -2145,7 +2801,7 @@ Reading well has always required effort. The question is whether we can [[retain
     document.addEventListener("click", function (e) {
       if (els.wordPop.hidden) return;
       if (e.target.closest("#wordPop")) return;
-      if (e.target.closest(".target")) return;
+      if (e.target.closest(".target, .dict-word")) return;
       closePopover();
     });
     window.addEventListener("scroll", function () {
