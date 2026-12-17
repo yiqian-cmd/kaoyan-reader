@@ -32,15 +32,22 @@
 
   /* ---------- date helpers ---------- */
   function pad(n) { return String(n).padStart(2, "0"); }
-  function dateKey(d) {
+  // 学习日每天凌晨 2:00 切换：0:00–1:59 仍算前一天，方便熬夜党
+  const DAY_RESET_HOUR = 2;
+  function calendarDateKey(d) {
     const x = d ? new Date(d) : new Date();
     return x.getFullYear() + "-" + pad(x.getMonth() + 1) + "-" + pad(x.getDate());
+  }
+  function studyDateKey(d) {
+    const x = d ? new Date(d) : new Date();
+    x.setHours(x.getHours() - DAY_RESET_HOUR);
+    return calendarDateKey(x);
   }
   function addDays(key, days) {
     const [y, m, d] = key.split("-").map(Number);
     const dt = new Date(y, m - 1, d);
     dt.setDate(dt.getDate() + days);
-    return dateKey(dt);
+    return calendarDateKey(dt);
   }
   function daysBetween(a, b) {
     const [y1, m1, d1] = a.split("-").map(Number);
@@ -316,18 +323,10 @@
   function speakWord(word) {
     const text = String(word || "").trim();
     if (!text) return;
-    if (window.CIJING_SPEAK) {
+    if (typeof window.CIJING_SPEAK === "function") {
       window.CIJING_SPEAK(text);
       return;
     }
-    try {
-      if (!window.speechSynthesis || typeof window.SpeechSynthesisUtterance !== "function") return;
-      const utterance = new window.SpeechSynthesisUtterance(text);
-      utterance.lang = "en-US";
-      utterance.rate = 0.9;
-      window.speechSynthesis.cancel();
-      window.speechSynthesis.speak(utterance);
-    } catch (err) { /* ignore */ }
   }
 
   function isLearned(word) {
@@ -335,7 +334,7 @@
   }
 
   /* ---------- plan for today ---------- */
-  function todayKey() { return dateKey(); }
+  function todayKey() { return studyDateKey(); }
 
   function dueReviews(today) {
     const todayStr = today || todayKey();

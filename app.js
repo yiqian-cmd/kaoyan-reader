@@ -101,8 +101,8 @@
   };
 
   const SYSTEM_PROMPT =
-    "你是一位资深考研英语阅读命题人，也是一位能用《经济学人》笔法写作的英语作者。" +
-    "你擅长把一组看似无关的单词自然地编织进一篇有观点、有逻辑的文章，并据此命制高质量的阅读理解题。" +
+    "你是有多年命题经验的考研英语命题组老师，熟悉英语一/英语二阅读 Part A 的选材、篇章结构、设题方式和干扰项设计。" +
+    "你写的文章贴近《经济学人》《卫报》《科学美国人》等考研真题常选外刊的评论或科普文章，观点明确、论证严密、句式有难度，绝不写成故事、对话或单词释义的堆砌。" +
     "你只输出合法 JSON，不输出 Markdown 代码块、前后缀说明或任何多余文字。";
 
   const DEMO_ARTICLE = {
@@ -464,6 +464,7 @@ Reading well has always required effort. The question is whether we can [[retain
     showTranslation: true,
     cloze: false,
     batch: null,
+    promptWords: null,
     toastTimer: 0,
     statusTimer: 0,
     statusStart: 0,
@@ -540,6 +541,8 @@ Reading well has always required effort. The question is whether we can [[retain
     apiKey: $("#apiKey"),
     connStatus: $("#connStatus"),
     promptText: $("#promptText"),
+    promptScopeSelect: $("#promptScopeSelect"),
+    promptCompactToggle: $("#promptCompactToggle"),
     importText: $("#importText"),
     importStatus: $("#importStatus"),
     historyList: $("#historyList"),
@@ -593,30 +596,166 @@ Reading well has always required effort. The question is whether we can [[retain
     return String(value == null ? "" : value).replace(/\s+/g, " ").trim();
   }
 
+  /* ----------------------------------------------------------
+     单词朗读（Web Speech API）
+     手机浏览器注意事项：
+     1. 微信 / QQ / 微博等内置浏览器没有 speechSynthesis，需要用系统浏览器打开；
+     2. iOS / Android 要求第一次朗读由用户点击触发，页面自动静默朗读可能被拦截；
+     3. iOS 上 cancel() 后立刻 speak() 有时会吞掉声音，这里做了延后一拍的处理。
+     ---------------------------------------------------------- */
+
+  const speechState = {
+    hintShown: false,
+    lastUtterance: null,
+    blockedWarned: false,
+    unlocked: false,
+    hasGesture: false,
+    pending: "",
+    lastText: "",
+    lastAt: 0
+  };
+
+  function speechUnavailableReason() {
+    if (typeof window === "undefined" || !window.speechSynthesis || typeof window.SpeechSynthesisUtterance !== "function") {
+      return "unsupported";
+    }
+    const ua = (navigator && navigator.userAgent) || "";
+    if (/MicroMessenger|MQQBrowser|QQ\/|Weibo|AlipayClient|DingTalk|baiduboxapp/i.test(ua)) return "inapp";
+    return "";
+  }
+
+  function speechHint(reason, force) {
+    if (speechState.hintShown && !force) return;
+    speechState.hintShown = true;
+    let message = "当前浏览器不支持英文朗读，请用系统浏览器（Safari / Chrome）打开。";
+    if (reason === "inapp") {
+      message = "微信 / QQ 等内置浏览器不支持朗读，请点右上角「···」选择在系统浏览器（Safari / Chrome）中打开。";
+    } else if (reason === "not-allowed") {
+      message = "浏览器拦截了自动朗读，请点卡片或释义框里的「朗读」按钮播放；iPhone 请同时检查静音开关和音量。";
+    } else if (reason === "voice") {
+      message = "手机没有可用的英文语音包。请在系统设置里安装/启用英文 TTS（iPhone：设置 → 辅助功能 → 朗读内容 → 声音 → 英语；Android：设置 → 语言和输入法 → 文字转语音）。";
+    }
+    if (window.CIJING && typeof window.CIJING.toast === "function") window.CIJING.toast(message, "error");
+  }
+
+  function pickEnglishVoice(voices) {
+    let fallback = null;
+    for (let i = 0; i < voices.length; i++) {
+      const voice = voices[i];
+      const lang = String(voice.lang || "");
+      if (/^en[-_]/i.test(lang)) {
+        fallback = fallback || voice;
+        if (/^en[-_]US/i.test(lang)) return voice;
+        if (/^en[-_]GB/i.test(lang) && !fallback) fallback = voice;
+      }
+    }
+    return fallback;
+  }
+
+  function isIOSDevice() {
+    return /iP(hone|ad|od)/i.test(navigator.userAgent || "") ||
+      (typeof navigator.maxTouchPoints === "number" && navigator.maxTouchPoints > 1 && /Macintosh/i.test(navigator.userAgent || ""));
+  }
+
+  function isTouchDevice() {
+    const ua = (navigator && navigator.userAgent) || "";
+    return (/Mobi|Android|iPhone|iPad|iPod/i.test(ua)) ||
+      (typeof navigator !== "undefined" && typeof navigator.maxTouchPoints === "number" && navigator.maxTouchPoints > 0 && /Macintosh/i.test(ua));
+  }
+
+  // 手机浏览器要求第一次朗读由点击/触摸触发；页面加载后自动朗读会被拦截，
+  // 所以先把想读的词暂存，用户第一次触摸时立刻补读。
+  function markSpeechGesture() {
+    if (speechState.hasGesture) return;
+    speechState.hasGesture = true;
+    const pending = speechState.pending;
+    speechState.pending = "";
+    if (pending) speakText(pending);
+  }
+
+  if (typeof document !== "undefined" && typeof document.addEventListener === "function") {
+    ["pointerdown", "touchstart", "mousedown", "keydown"].forEach(function (name) {
+      document.addEventListener(name, markSpeechGesture, { passive: true });
+    });
+  }
+
   function speakText(text) {
     const value = String(text || "").trim();
-    if (!value) return;
+    if (!value) return false;
+    const unavailable = speechUnavailableReason();
+    if (unavailable) {
+      speechHint(unavailable);
+      return false;
+    }
+    const synth = window.speechSynthesis;
+    // 同一个词在 500ms 内被重复触发（例如触摸事件 + click 事件）时只读一次
+    if (speechState.lastText === value && Date.now() - speechState.lastAt < 500 && (synth.speaking || synth.pending)) {
+      return true;
+    }
+    if (isTouchDevice() && !speechState.hasGesture) {
+      speechState.pending = value;
+      return true;
+    }
     try {
-      if (!("speechSynthesis" in window) || typeof window.SpeechSynthesisUtterance !== "function") return;
-      if (typeof window.speechSynthesis.cancel === "function") window.speechSynthesis.cancel();
       const utterance = new window.SpeechSynthesisUtterance(value);
       utterance.lang = "en-US";
       utterance.rate = 0.9;
       utterance.pitch = 1;
-      const voices = typeof window.speechSynthesis.getVoices === "function" ? window.speechSynthesis.getVoices() : [];
-      let voice = null;
-      for (let i = 0; i < voices.length; i++) {
-        const lang = String(voices[i].lang || "");
-        if (/^en[-_]/i.test(lang)) {
-          if (!voice || /^en[-_]US/i.test(lang)) voice = voices[i];
-        }
-      }
+      utterance.volume = 1;
+      let voices = [];
+      try { voices = typeof synth.getVoices === "function" ? synth.getVoices() : []; } catch (err) { voices = []; }
+      const voice = pickEnglishVoice(voices);
       if (voice) utterance.voice = voice;
-      window.speechSynthesis.speak(utterance);
-    } catch (err) { /* 浏览器不支持朗读时忽略 */ }
+      utterance.onstart = function () {
+        speechState.unlocked = true;
+        speechState.blockedWarned = false;
+      };
+      utterance.onerror = function (event) {
+        const code = event && event.error;
+        if (code === "not-allowed") {
+          if (!speechState.blockedWarned) {
+            speechState.blockedWarned = true;
+            speechHint("not-allowed");
+          }
+        } else if (code === "synthesis-unavailable" || code === "language-unavailable" || code === "voice-unavailable" || code === "synthesis-failed") {
+          speechHint("voice");
+        }
+        // canceled / interrupted 是主动取消上一个词时触发的，不算错误
+      };
+      // 防止 utterance 被垃圾回收导致部分移动浏览器无声
+      speechState.lastUtterance = utterance;
+      speechState.lastText = value;
+      speechState.lastAt = Date.now();
+
+      const busy = synth.speaking || synth.pending;
+      if (busy) {
+        try { synth.cancel(); } catch (err) { /* ignore */ }
+        if (isIOSDevice() && speechState.unlocked) {
+          setTimeout(function () {
+            try {
+              speechState.lastUtterance = utterance;
+              synth.speak(utterance);
+            } catch (err) { /* ignore */ }
+          }, 80);
+        } else {
+          try { synth.speak(utterance); } catch (err) { /* ignore */ }
+        }
+      } else {
+        synth.speak(utterance);
+      }
+      return true;
+    } catch (err) {
+      speechHint("unsupported");
+      return false;
+    }
   }
 
   window.CIJING_SPEAK = speakText;
+  window.CIJING_SPEECH = {
+    speak: speakText,
+    unavailableReason: speechUnavailableReason,
+    isSupported: function () { return !speechUnavailableReason(); }
+  };
 
   function cleanBlock(value) {
     return String(value == null ? "" : value)
@@ -832,6 +971,8 @@ Reading well has always required effort. The question is whether we can [[retain
   function refreshWordState() {
     const parsed = parseWordList(els.wordInput.value);
     state.words = parsed.words;
+    // 词单变了，之前复制的提示词对应的词单就不再可信
+    state.promptWords = null;
 
     els.wordCount.textContent = parsed.words.length ? parsed.words.length + " 个单词" : "0 个单词";
     const hints = [];
@@ -921,8 +1062,10 @@ Reading well has always required effort. The question is whether we can [[retain
     const targetWords = words.length > 34
       ? Math.min(1000, Math.max(length.words, 470, scaled))
       : length.words;
-    const askTranslation = opts.translation !== false;
+    const compact = !!opts.compact;
+    const askTranslation = compact ? false : opts.translation !== false;
     const askQuestions = opts.questions !== false;
+    const compactNotes = words.length > 40;
 
     const wordLines = words.map(function (w, i) {
       return (i + 1) + ". " + w.word + (w.meaning ? " —— " + w.meaning : "");
@@ -933,27 +1076,38 @@ Reading well has always required effort. The question is whether we can [[retain
       wordLines,
       "",
       "【写作要求】",
-      "1. 写一篇考研英语阅读风格的议论文或说明文，不要写成故事、对话、单词释义的堆砌。主题：" + topicText(opts.topic) + "。文章要有清晰的中心论点、2—3 层论证、至少一处让步或转折，最后收束。标题用英文，简洁、有记忆点。",
-      "2. 长度约 " + targetWords + " 词，分 4—6 段。语言难度对标考研英语一/二阅读（约 CEFR B2—C1）：以清晰、准确的书面语为主，允许 2—3 处长难句，但不要为了难而难。",
+      "1. 写一篇考研英语阅读 Part A 风格的议论文或说明文，不要写成故事、对话、单词释义的堆砌。主题：" + topicText(opts.topic) + "。开头用一个现象、争议或研究切入，提出中心论点；中间 2—3 层论证，至少一处让步或反驳；结尾回扣中心或提出警示。标题用英文，简洁、像真题文章标题。",
+      "2. 长度约 " + targetWords + " 词，分 4—6 段，每段 3—6 句。语言难度对标考研英语一阅读（约 CEFR B2—C1，偏正式书面语）：句子长短交错，适当使用从句、插入语、被动语态以及让步/对比/因果衔接；不要口语化，不要空洞说教，不要为了难而难。",
       "3. 必须自然使用【今日单词】中的每一个词至少一次。可以改变词形（时态、单复数、比较级、派生词），但必须保留原词的语义核心，并且符合语境；禁止为了塞词而写出不通顺的句子。每个目标词每次出现都写成 [[原形|文中形式]]；如果文中形式就是原形，写成 [[原形]]。原形必须与词表完全一致（小写，不含词性）。",
       "4. 正文只能有英文。不要在正文里解释单词，不要加中文，不要给目标词加引号、括号或注释。",
       "5. 不要输出 Markdown 代码块，不要在 JSON 前后写任何说明文字。",
       askQuestions
-        ? "6. 出 5 道单项选择题，题型依次为：主旨大意、细节理解、推理判断、词义/句意、作者态度或最佳标题。每题 4 个选项，只有 1 个正确答案；干扰项要有迷惑性但不得有争议；正确答案分布不要集中在同一字母。题干和选项用英文，选项不要写 \"A.\" 前缀。"
+        ? "6. 出 5 道单项选择题，题型依次为：主旨大意、细节理解、推理判断、词义/句意（题干需引用文中某个词或句子）、作者态度或最佳标题；题目顺序大致对应文章顺序。每题 4 个选项，只有 1 个正确答案；干扰项按考研常见方式设计（偷换概念、以偏概全、张冠李戴、过度推断、无中生有、反向干扰等），不得有争议；正确答案在 A—D 中尽量均匀。题干和选项用英文，选项不要写 \"A.\" 前缀。"
         : "6. 不需要出题，questions 输出空数组 []。",
       askTranslation
         ? "7. 为每一段提供准确、通顺的中文翻译。translation 数组长度必须等于段落数，顺序与段落一致。"
         : "7. 不需要中文翻译，translation 输出空数组 []。",
-      "8. 为每个目标词提供：音标、词性、结合本文语境的中文释义、文中搭配（从正文原样摘 2—5 个词）、一个不超过 18 词的英文例句（考研风格）。",
-      "9. 输出前逐词自查：每个词都出现了吗？词义和搭配准确吗？JSON 合法吗？不得遗漏任何单词。",
+      compact
+        ? "8. words 输出空数组 []（不需要音标、词性、释义、搭配和例句），网页会用本地词库补全单词卡；正文仍必须自然覆盖全部目标词。"
+        : "8. 为每个目标词提供：音标、词性、结合本文语境的中文释义" +
+          (compactNotes
+            ? "、文中搭配（从正文原样摘 2—5 个词）；目标词较多，例句可以省略。"
+            : "、文中搭配（从正文原样摘 2—5 个词）、一个不超过 18 词的英文例句（考研风格）。"),
+      compact
+        ? "9. 输出前逐词自查：每个目标词都出现了吗？JSON 合法、括号闭合吗？不得遗漏任何单词。"
+        : "9. 输出前逐词自查：每个词都出现了吗？词义和搭配准确吗？JSON 合法吗？不得遗漏任何单词。",
       "",
       "【输出 JSON 结构】",
       "{",
       '  "title": "英文标题",',
       '  "topic": "中文话题标签",',
       '  "passage": "第一段\\n\\n第二段\\n\\n第三段",',
-      '  "translation": ["第一段中文翻译", "第二段中文翻译", "第三段中文翻译"],',
-      '  "words": [{"word": "abundant", "phonetic": "/əˈbʌndənt/", "pos": "adj.", "meaning": "丰富的；充裕的", "collocation": "an abundant supply of", "example": "The region has abundant natural resources."}],',
+      askTranslation
+        ? '  "translation": ["第一段中文翻译", "第二段中文翻译", "第三段中文翻译"],'
+        : '  "translation": [],',
+      compact
+        ? '  "words": [],'
+        : '  "words": [{"word": "abundant", "phonetic": "/əˈbʌndənt/", "pos": "adj.", "meaning": "丰富的；充裕的", "collocation": "an abundant supply of", "example": "The region has abundant natural resources."}],',
       '  "questions": [{"stem": "英文题干", "options": ["选项一", "选项二", "选项三", "选项四"], "answer": "A", "explanation": "中文解析", "evidence": "文中对应句"}]',
       "}"
     ].join("\n");
@@ -1069,6 +1223,102 @@ Reading well has always required effort. The question is whether we can [[retain
     return -1;
   }
 
+  function jsonTruncationInfo(text) {
+    const brace = text.indexOf("{");
+    const bracket = text.indexOf("[");
+    let start = -1;
+    if (brace >= 0 && bracket >= 0) start = Math.min(brace, bracket);
+    else start = Math.max(brace, bracket);
+    const candidate = start >= 0 ? text.slice(start) : text;
+    let depth = 0;
+    let inString = false;
+    let escaped = false;
+    let started = false;
+    for (let i = 0; i < candidate.length; i++) {
+      const ch = candidate[i];
+      if (inString) {
+        if (escaped) { escaped = false; continue; }
+        if (ch === "\\") { escaped = true; continue; }
+        if (ch === '"') inString = false;
+        continue;
+      }
+      if (ch === '"') { inString = true; continue; }
+      if (ch === "{" || ch === "[") { depth++; started = true; }
+      else if (ch === "}" || ch === "]") depth--;
+    }
+    return { start: start, candidate: candidate, started: started, depth: depth, inString: inString };
+  }
+
+  function nextNonSpace(text, from) {
+    for (let i = from; i < text.length; i++) {
+      if (!/\s/.test(text[i])) return text[i];
+    }
+    return "";
+  }
+
+  // 当 AI 输出被截断时，尽量保留前面已经完整的部分（标题、正文、完整题目等）。
+  // 做法：从后往前找最后一个可能的 JSON 值结束位置，截断后补齐未闭合的括号再尝试解析。
+  function repairTruncatedJson(text) {
+    let source = String(text || "").replace(/^\uFEFF/, "").trim();
+    source = source.replace(/^```(?:json)?\s*/i, "").replace(/\s*```$/i, "").trim();
+    if (!source) return null;
+    const info = jsonTruncationInfo(source);
+    if (!info.started || (info.depth <= 0 && !info.inString)) return null;
+    const candidate = info.candidate;
+    const cuts = [];
+    let inString = false;
+    let escaped = false;
+    for (let i = 0; i < candidate.length; i++) {
+      const ch = candidate[i];
+      if (inString) {
+        if (escaped) { escaped = false; continue; }
+        if (ch === "\\") { escaped = true; continue; }
+        if (ch === '"') {
+          inString = false;
+          const next = nextNonSpace(candidate, i + 1);
+          if (next === "," || next === "}" || next === "]" || next === "") cuts.push(i + 1);
+        }
+        continue;
+      }
+      if (ch === '"') { inString = true; continue; }
+      if (ch === "}" || ch === "]") cuts.push(i + 1);
+    }
+    if (!cuts.length) return null;
+    cuts.sort(function (a, b) { return b - a; });
+    const limit = Math.min(cuts.length, 300);
+    for (let c = 0; c < limit; c++) {
+      const cut = cuts[c];
+      let prefix = candidate.slice(0, cut);
+      let depth = 0;
+      let str = false;
+      let esc = false;
+      const stack = [];
+      for (let i = 0; i < prefix.length; i++) {
+        const ch = prefix[i];
+        if (str) {
+          if (esc) { esc = false; continue; }
+          if (ch === "\\") { esc = true; continue; }
+          if (ch === '"') str = false;
+          continue;
+        }
+        if (ch === '"') { str = true; continue; }
+        if (ch === "{" || ch === "[") { stack.push(ch); depth++; }
+        else if (ch === "}" || ch === "]") { stack.pop(); depth--; }
+      }
+      if (str) continue;
+      if (depth < 0) continue;
+      let repaired = prefix.replace(/[,\s]+$/, "");
+      for (let i = stack.length - 1; i >= 0; i--) {
+        repaired += stack[i] === "{" ? "}" : "]";
+      }
+      try {
+        const parsed = JSON.parse(repaired.replace(/,\s*([}\]])/g, "$1"));
+        if (parsed && typeof parsed === "object") return parsed;
+      } catch (err) { /* try earlier cut */ }
+    }
+    return null;
+  }
+
   function parseJsonLoose(text) {
     if (text && typeof text === "object") return text;
     let source = String(text || "").replace(/^\uFEFF/, "").trim();
@@ -1093,7 +1343,17 @@ Reading well has always required effort. The question is whether we can [[retain
     try {
       return JSON.parse(source.replace(/,\s*([}\]])/g, "$1"));
     } catch (err) {
-      throw new Error("没有找到可解析的 JSON，请确认 AI 返回的是完整 JSON 对象");
+      // 判断是不是内容被截断：从第一个 { 或 [ 开始检查括号和引号是否闭合
+      const info = jsonTruncationInfo(source);
+      if (info.started && (info.depth > 0 || info.inString)) {
+        throw new Error(
+          "AI 返回的 JSON 不完整（内容被截断了，缺少结尾的引号或 } ]）。" +
+          "常见原因：手机 App 单次输出长度有限，而 90 个词的词表、翻译、题目太长。" +
+          "请把词数减少到 30–50 个再复制提示词，或让 AI「继续输出」后复制完整的 JSON，也可以改用 API 生成。"
+        );
+      }
+      throw new Error("没有找到可解析的 JSON，请确认 AI 返回的是完整 JSON 对象" +
+        (err && err.message ? "（" + String(err.message).slice(0, 100) + "）" : ""));
     }
   }
 
@@ -1166,7 +1426,10 @@ Reading well has always required effort. The question is whether we can [[retain
         return cleanInline(typeof o === "string" ? o : (o && (o.text || o.content)) || "").replace(/^[A-Da-d][\.\)、:：]\s*/, "");
       }).filter(Boolean).slice(0, 4);
       if (!options.length) return null;
-      const answer = normalizeAnswer(q.answer != null ? q.answer : (q.correct != null ? q.correct : q.answer_index), options);
+      const rawAnswer = q.answer != null ? q.answer : (q.correct != null ? q.correct : q.answer_index);
+      // 没有答案的题目（常见于被截断的 JSON）不显示，避免把第一项误当成正确答案
+      if (rawAnswer == null || rawAnswer === "") return null;
+      const answer = normalizeAnswer(rawAnswer, options);
       return {
         stem: cleanInline(q.stem || q.question || q.prompt || ""),
         options: options,
@@ -1311,15 +1574,9 @@ Reading well has always required effort. The question is whether we can [[retain
     const opts = options || {};
     let jsonMode = opts.jsonMode !== false;
     let maxTokens = opts.maxTokens || 6000;
-    let attempts = 0;
-    // 目标词多时输出会长，遇到「max_tokens 过大」就逐级下调，而不是一次性砍到 4096
-    const tokenLadder = [maxTokens, 8192, 4096].filter(function (value, index, list) {
-      return value > 0 && list.indexOf(value) === index;
-    });
-    let ladderIndex = 0;
+    let lastError = null;
 
-    while (attempts < 3) {
-      attempts++;
+    for (let attempt = 1; attempt <= 5; attempt++) {
       try {
         return await sendChatRequest(cfg, messages, {
           jsonMode: jsonMode,
@@ -1327,29 +1584,35 @@ Reading well has always required effort. The question is whether we can [[retain
           timeout: opts.timeout || 240000
         });
       } catch (err) {
+        lastError = err;
+        const status = err && err.status;
         const message = String((err && err.message) || "");
-        if (err && (err.status === 400 || err.status === 422) && jsonMode && /response_format|json_object|json mode/i.test(message)) {
+        const paramIssue = /response_format|json_object|json mode|max_tokens|maximum.*token|too large|context length|token limit/i.test(message);
+        const upstreamIssue = /upstream|stream returned|error event|internal server error|bad gateway|service unavailable|overloaded|上游|负载已饱和|无可用渠道|没有可用渠道|no available channel|模型.*不存在|model.*not found/i.test(message) || status >= 500;
+        if (attempt >= 5) break;
+        let changed = false;
+        // 1) 有些中转站或模型不支持 response_format，先关闭 JSON mode 重试
+        if (jsonMode && (paramIssue || upstreamIssue || status === 400 || status === 422)) {
           jsonMode = false;
-          continue;
+          changed = true;
         }
-        if (err && (err.status === 400 || err.status === 422) && maxTokens > 4096 && /max_tokens|maximum.*token|too large/i.test(message)) {
-          while (ladderIndex + 1 < tokenLadder.length) {
-            ladderIndex++;
-            const next = tokenLadder[ladderIndex];
-            if (next < maxTokens) {
-              maxTokens = next;
+        // 2) 仍失败且输出参数过大时，逐级下调 max_tokens（8192 → 4096 → 2048）
+        if (!changed && maxTokens > 2048 && (paramIssue || upstreamIssue || status >= 500)) {
+          const steps = [8192, 4096, 2048];
+          for (let i = 0; i < steps.length; i++) {
+            if (steps[i] < maxTokens) {
+              maxTokens = steps[i];
+              changed = true;
               break;
             }
           }
-          if (maxTokens > 4096) continue;
-          maxTokens = 4096;
-          jsonMode = false;
-          continue;
         }
-        throw err;
+        if (!changed) break;
+        // 上游偶发失败稍等再重试，避免连续打到同一条坏渠道
+        await new Promise(function (resolve) { setTimeout(resolve, 500 * attempt); });
       }
     }
-    throw new Error("请求未完成，请稍后重试");
+    throw lastError || new Error("请求未完成，请稍后重试");
   }
 
   function friendlyApiError(err) {
@@ -1358,8 +1621,14 @@ Reading well has always required effort. The question is whether we can [[retain
     const message = String(err.message || "");
     if (status === 401 || status === 403) return "API Key 无效或没有该模型的权限。请到设置里检查 Key、模型名和账户余额。";
     if (status === 402) return "账户余额不足，请充值或换一个模型。";
+    if (/上游|负载已饱和|无可用渠道|没有可用渠道|no available channel|模型.*不存在|model.*not found/i.test(message)) {
+      return "中转站上游没有可用渠道或模型不可用（不是你的 Key 或网络问题）。请确认模型名和中转站模型列表完全一致，或换一个模型；稍后再试。";
+    }
     if (status === 429) return "请求太频繁或额度用完，等一会儿再试。";
     if (status === 404) return "接口地址或模型名不正确（404）。请检查 Base URL 是否包含 /v1，以及模型名是否与控制台一致。";
+    if (/upstream|stream returned|error event/i.test(message)) {
+      return "上游模型返回错误（不是你的 Key 或网络问题）。程序已自动降级重试仍失败：常见原因是模型名在该中转站不可用、模型不支持 JSON 输出，或一次输出词数过多。请换一个模型（如 deepseek-chat / gpt-4o-mini），或把「每篇词数」调小到 30 再试，也可以改用「复制提示词」。";
+    }
     if (status === 400) return "模型拒绝了这次请求：" + message.slice(0, 180);
     if (/超时|timeout/i.test(message)) return message;
     if (/跨域|网络请求失败|Failed to fetch|NetworkError/i.test(message)) return message;
@@ -1561,6 +1830,9 @@ Reading well has always required effort. The question is whether we can [[retain
       (state.batch && state.batch.batches.length > 1
         ? '<div class="batch-note">本篇是今天的第 ' + (state.batch.index + 1) + " / " + state.batch.batches.length + " 篇，只包含 " +
           total + " 个词；剩余的词用「生成下一篇」继续。</div>"
+        : "") +
+      (state.meta && state.meta.partial
+        ? '<div class="batch-note">⚠ 这次导入的 JSON 不完整，只导入了其中完整的部分（例如标题、正文、完整题目）。被截断的翻译、题目或单词卡需要重新生成。</div>'
         : "");
 
     els.bilingualBtn.hidden = !art.translation.length;
@@ -1930,6 +2202,7 @@ Reading well has always required effort. The question is whether we can [[retain
       sourceWords: sourceWords || [],
       opts: opts || currentOptions(),
       imported: !!imported,
+      partial: !!(state.meta && state.meta.partial),
       article: art
     };
     state.history.unshift(entry);
@@ -1962,13 +2235,15 @@ Reading well has always required effort. The question is whether we can [[retain
     const entry = state.history.find(function (item) { return item.id === id; });
     if (!entry) return;
     clearBatch();
+    state.promptWords = null;
     if (!els.wordInput.value.trim()) {
       setInputWords(entry.sourceWords || []);
     }
     renderArticle(entry.article, {
       demo: false,
       imported: entry.imported,
-      sourceWords: entry.sourceWords || []
+      sourceWords: entry.sourceWords || [],
+      partial: !!entry.partial
     });
     closeModal(els.historyModal);
     toast("已打开《" + entry.title + "》");
@@ -2275,22 +2550,52 @@ Reading well has always required effort. The question is whether we can [[retain
      Prompt / import modals
      ---------------------------------------------------------- */
 
-  function activeWords() {
-    if (state.batch) {
-      const index = state.batch.pendingIndex != null ? state.batch.pendingIndex : state.batch.index;
-      if (state.batch.batches[index]) return state.batch.batches[index];
-    }
+  function promptSelectedWords() {
+    const scope = els.promptScopeSelect ? els.promptScopeSelect.value : "all";
+    if (scope === "all" || scope === "") return state.words;
+    const index = Number(scope);
+    const batches = splitIntoBatches(state.words, currentOptions().wordsPer);
+    if (Number.isInteger(index) && batches[index]) return batches[index];
     return state.words;
   }
 
+  function promptOptionsFromUI() {
+    return Object.assign({}, currentOptions(), {
+      compact: !!(els.promptCompactToggle && els.promptCompactToggle.checked)
+    });
+  }
+
+  function refreshPromptPreview() {
+    const words = promptSelectedWords();
+    els.promptText.value = combinedPrompt(words, promptOptionsFromUI());
+  }
+
+  function populatePromptScopes() {
+    const select = els.promptScopeSelect;
+    if (!select) return;
+    const total = state.words.length;
+    const batches = splitIntoBatches(state.words, currentOptions().wordsPer);
+    let html = '<option value="all">全部（' + total + " 词）</option>";
+    if (batches.length > 1) {
+      batches.forEach(function (batch, index) {
+        html += '<option value="' + index + '">第 ' + (index + 1) + " 篇（" + batch.length + " 词）</option>";
+      });
+    }
+    select.innerHTML = html;
+    select.value = "all";
+  }
+
   function openPromptModal() {
-    const words = activeWords();
+    // 默认仍复制完整词单；需要适配手机 AI 时可在弹窗里选择分篇或精简输出
+    const words = state.words;
     if (!words.length) {
       toast("先粘贴今天的单词");
       els.wordInput.focus();
       return;
     }
-    els.promptText.value = combinedPrompt(words, currentOptions());
+    populatePromptScopes();
+    if (els.promptCompactToggle) els.promptCompactToggle.checked = false;
+    refreshPromptPreview();
     openModal(els.promptModal);
     setTimeout(function () {
       els.promptText.focus();
@@ -2300,15 +2605,16 @@ Reading well has always required effort. The question is whether we can [[retain
   }
 
   async function copyPrompt(showToast) {
-    const words = activeWords();
+    const words = state.words;
     if (!words.length) {
       toast("先粘贴今天的单词");
       return false;
     }
+    state.promptWords = words.slice();
     const text = combinedPrompt(words, currentOptions());
     const ok = await copyText(text);
     if (showToast) {
-      toast(ok ? "提示词已复制。粘贴到任意 AI，生成后把 JSON 贴回来。" : "复制失败，请手动全选复制");
+      toast(ok ? "提示词已复制（完整 " + words.length + " 个词）。粘贴到任意 AI，生成后把 JSON 贴回来。" : "复制失败，请手动全选复制");
     }
     return ok;
   }
@@ -2329,18 +2635,28 @@ Reading well has always required effort. The question is whether we can [[retain
       return;
     }
     let raw;
+    let partial = false;
     try {
       raw = parseJsonLoose(text);
     } catch (err) {
-      els.importStatus.className = "conn-status bad";
-      els.importStatus.textContent = err.message;
-      return;
+      const repaired = repairTruncatedJson(text);
+      if (repaired) {
+        raw = repaired;
+        partial = true;
+        els.importStatus.className = "conn-status";
+        els.importStatus.textContent = "检测到 JSON 被截断，正在导入其中完整的部分……";
+      } else {
+        els.importStatus.className = "conn-status bad";
+        els.importStatus.textContent = err.message;
+        return;
+      }
     }
     try {
-      const batch = state.batch;
-      const current = activeWords();
-      const sourceWords = current.length
-        ? current
+      const promptWords = Array.isArray(state.promptWords) && state.promptWords.length ? state.promptWords : null;
+      const sourceWords = promptWords
+        ? promptWords.slice()
+        : state.words.length
+        ? state.words
         : (listOf(raw.words).map(function (w) {
           return { word: cleanInline(w.word || w.term || "").toLowerCase(), meaning: cleanInline(w.meaning || w.definition || "") };
         }).filter(function (w) { return w.word; }));
@@ -2350,23 +2666,16 @@ Reading well has always required effort. The question is whether we can [[retain
       const opts = currentOptions();
       const art = normalizeArticle(raw, sourceWords, opts);
       art.createdAt = Date.now();
-      if (batch) {
-        if (batch.pendingIndex != null) {
-          batch.index = batch.pendingIndex;
-          batch.pendingIndex = null;
-        }
-        if (batch.index < 0) batch.index = 0;
-      }
-      renderArticle(art, { demo: false, imported: true, sourceWords: sourceWords, batch: batch ? { index: batch.index, total: batch.batches.length } : null });
+      clearBatch();
+      renderArticle(art, { demo: false, imported: true, sourceWords: sourceWords, partial: partial });
       saveHistory(art, sourceWords, opts, true);
       closeModal(els.importModal);
-      if (batch && batch.batches.length > 1) {
-        renderBatchBar();
-        toast("已渲染导入的文章" + batchLabel(batch, batch.index));
-      } else {
-        clearBatch();
-        toast("已渲染导入的文章");
-      }
+      toast(
+        partial
+          ? "JSON 不完整，已导入能解析的部分；缺少的翻译、题目或单词卡请重新生成"
+          : "已渲染导入的文章（覆盖 " + sourceWords.length + " 个目标词" +
+            (promptWords && sourceWords.length < state.words.length ? "，这一篇是分篇词单" : "") + "）"
+      );
     } catch (err) {
       els.importStatus.className = "conn-status bad";
       els.importStatus.textContent = err.message;
@@ -2747,13 +3056,20 @@ Reading well has always required effort. The question is whether we can [[retain
     $("#testConn").addEventListener("click", testConnection);
 
     els.promptText.addEventListener("click", function () { els.promptText.select(); });
+    if (els.promptScopeSelect) els.promptScopeSelect.addEventListener("change", refreshPromptPreview);
+    if (els.promptCompactToggle) els.promptCompactToggle.addEventListener("change", refreshPromptPreview);
     $("#copyPromptBtn").addEventListener("click", async function () {
       await copyPrompt(true);
       openPromptModal();
     });
     $("#copyPromptInModal").addEventListener("click", async function () {
+      const words = promptSelectedWords();
+      state.promptWords = words.slice();
+      const compact = !!(els.promptCompactToggle && els.promptCompactToggle.checked);
       const ok = await copyText(els.promptText.value);
-      toast(ok ? "已复制完整提示词" : "复制失败，请手动全选复制");
+      toast(ok
+        ? "已复制提示词（" + words.length + " 个词" + (compact ? "，精简输出" : "") + "）"
+        : "复制失败，请手动全选复制");
     });
     $("#promptImportBtn").addEventListener("click", function () {
       closeModal(els.promptModal);

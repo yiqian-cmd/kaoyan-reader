@@ -7,11 +7,11 @@
   <meta name="description" content="红宝书考研词汇：每天新学 100 词、按艾宾浩斯复习，再把当天单词读成一篇考研阅读。">
   <title>词境 · 红宝书每日背词</title>
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%23a63d2c'/%3E%3Cpath d='M19 19h26v6H19zm0 11h26v6H19zm0 11h17v6H19z' fill='%23fdf8ee'/%3E%3C/svg%3E">
-  <link rel="stylesheet" href="styles.css?v=20261216g">
+  <link rel="stylesheet" href="styles.css?v=20261217d">
   <script src="redbook_words.js" defer></script>
-  <script src="app.js?v=20261216g" defer></script>
-  <script src="study.js?v=20261216g" defer></script>
-  <script src="sync-core.js?v=20261216g" defer></script>
+  <script src="app.js?v=20261217d" defer></script>
+  <script src="study.js?v=20261217d" defer></script>
+  <script src="sync-core.js?v=20261217d" defer></script>
   <script src="sync.js" defer></script>
 </head>
 <body>
@@ -333,6 +333,7 @@
         <button class="icon-btn close-modal" type="button" aria-label="关闭">×</button>
       </div>
       <p class="modal-note">默认按「不背单词 · Learn」的思路：每天新学若干词，按艾宾浩斯间隔自动安排复习。修改后立即生效，已学进度不会丢失。</p>
+      <p class="plan-hint">每日刷新时间：<b>凌晨 2:00</b>（0:00–1:59 仍算前一天，熬夜背的词不会丢）。</p>
 
       <div class="plan-group">
         <label class="plan-label">每日新学</label>
@@ -388,6 +389,7 @@
             自动朗读（新词出现时读一遍）
           </label>
         </div>
+        <p class="plan-hint">手机请用 Safari / Chrome 等系统浏览器打开；微信、QQ 等内置浏览器不支持朗读。若卡片自动朗读无声，点卡片上的「朗读」按钮即可。</p>
       </div>
 
       <div class="plan-group">
@@ -456,6 +458,18 @@
         <li><b>2</b>粘贴到 DeepSeek / Kimi / 豆包等任意 AI 对话</li>
         <li><b>3</b>把 AI 返回的 JSON 整段贴回「粘贴结果」</li>
       </ol>
+      <p class="modal-note">提示：手机 AI App 单次输出长度有限。如果返回的 JSON 中途停住，可以把「提示词范围」选成某一篇，或勾选「精简输出」，再复制提示词；也可以让 AI「继续输出」并把完整 JSON 复制回来。</p>
+      <div class="prompt-options">
+        <label class="prompt-option">
+          <span>提示词范围</span>
+          <select id="promptScopeSelect"></select>
+        </label>
+        <label class="switch prompt-compact">
+          <input type="checkbox" id="promptCompactToggle">
+          <span class="switch-track" aria-hidden="true"></span>
+          精简输出（省略翻译和单词卡，适合手机 AI）
+        </label>
+      </div>
       <textarea class="prompt-text" id="promptText" readonly spellcheck="false"></textarea>
       <div class="modal-actions">
         <a class="ghost-btn" href="https://chat.deepseek.com" target="_blank" rel="noopener">打开 DeepSeek</a>
@@ -472,7 +486,7 @@
         <div><span class="kicker">IMPORT JSON</span><h3 id="importTitle">粘贴 AI 返回的 JSON</h3></div>
         <button class="icon-btn close-modal" type="button" aria-label="关闭">×</button>
       </div>
-      <p class="modal-note">带不带 <code>```json</code> 代码块都可以。只要能找到 JSON 对象，就会自动解析成阅读页。</p>
+      <p class="modal-note">带不带 <code>```json</code> 代码块都可以。只要 JSON 是完整的，就会自动解析成阅读页；如果提示「JSON 不完整」，说明复制时被截断了，需要让 AI 重新输出完整内容。</p>
       <textarea class="prompt-text" id="importText" placeholder='{"title":"…","passage":"…","translation":["…"],"words":[…],"questions":[…]}"'></textarea>
       <div class="conn-status" id="importStatus"></div>
       <div class="modal-actions">
