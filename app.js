@@ -474,7 +474,6 @@ Reading well has always required effort. The question is whether we can [[retain
     selection: { text: "", seq: 0 },
     grammar: null,
     grammarBusy: false,
-    pendingReadRatio: null,
     toastTimer: 0,
     statusTimer: 0,
     statusStart: 0,
@@ -1803,8 +1802,13 @@ Reading well has always required effort. The question is whether we can [[retain
   }
 
   function renderArticle(art, meta) {
+    // 切换文章前，先把当前文章的阅读位置记到它的历史条目里
+    saveReadProgress(true);
+    clearTimeout(readProgressTimer);
+    readProgressTimer = 0;
     state.article = art;
     state.meta = meta || {};
+    state.currentHistoryId = state.meta.historyId || "";
     state.answers = {};
     state.submitted = false;
     state.cloze = false;
@@ -1831,6 +1835,16 @@ Reading well has always required effort. The question is whether we can [[retain
 
     if (state.meta.batch && state.batch && state.batch.batches.length > 1) {
       els.artBadge.textContent = "AI 生成 · 第 " + (state.batch.index + 1) + "/" + state.batch.batches.length + " 篇";
+    }
+
+    // 自定义过标题（存于历史记录）时，优先显示历史里的标题
+    if (state.currentHistoryId) {
+      const currentEntry = state.history.find(function (item) { return item.id === state.currentHistoryId; });
+      if (currentEntry && currentEntry.title) {
+        art.title = currentEntry.title;
+        els.artTitle.textContent = currentEntry.title;
+        document.title = currentEntry.title + " · 词境";
+      }
     }
 
     const wc = articleWordCount(art);
@@ -1875,7 +1889,9 @@ Reading well has always required effort. The question is whether we can [[retain
     els.articleView.hidden = false;
     document.title = art.title + " · 词境";
 
-    if (window.innerWidth < 960) {
+    if (state.meta.restoreRatio != null) {
+      restoreArticleScroll(state.meta.restoreRatio);
+    } else if (window.innerWidth < 960) {
       setTimeout(function () {
         els.articleView.scrollIntoView({ behavior: "smooth", block: "start" });
       }, 80);
@@ -2515,11 +2531,65 @@ Reading well has always required effort. The question is whether we can [[retain
     updateMiniStats();
   }
 
+  /* ----------------------------------------------------------
+     阅读进度：记录当前文章读到哪一段（按全文高度比例），换设备打开时恢复
+     ---------------------------------------------------------- */
+
+  let readProgressTimer = 0;
+
+  function articleScrollRatio() {
+    const view = els.articleView;
+    if (!view || view.hidden) return null;
+    const rect = view.getBoundingClientRect();
+    const total = rect.height;
+    if (!total || total < 40) return null;
+    const vh = window.innerHeight || document.documentElement.clientHeight || 800;
+    // 已经滚到文章底部，直接记为 100%
+    if (rect.bottom <= vh + 4) return 1;
+    const topOffset = Math.max(0, -rect.top);
+    const ratio = (topOffset + vh * 0.25) / total;
+    return Math.min(1, Math.max(0, ratio));
+  }
+
+  function saveReadProgress(force) {
+    if (!state.currentHistoryId) return;
+    const ratio = articleScrollRatio();
+    if (ratio == null) return;
+    const entry = state.history.find(function (item) { return item.id === state.currentHistoryId; });
+    if (!entry) return;
+    const prev = typeof entry.readRatio === "number" ? entry.readRatio : 0;
+    // 只记录往后读；往回翻不把进度改小
+    if (!force && ratio <= prev + 0.02) return;
+    if (Math.abs(ratio - prev) < 0.02 && !force) return;
+    updateHistoryEntry(state.currentHistoryId, { readRatio: Math.max(prev, ratio) });
+  }
+
+  function scheduleReadProgress() {
+    if (!state.currentHistoryId) return;
+    clearTimeout(readProgressTimer);
+    readProgressTimer = setTimeout(function () {
+      readProgressTimer = 0;
+      saveReadProgress(false);
+    }, 600);
+  }
+
+  function restoreArticleScroll(ratio) {
+    if (ratio == null || isNaN(ratio)) return;
+    setTimeout(function () {
+      if (!els.articleView || els.articleView.hidden) return;
+      const rect = els.articleView.getBoundingClientRect();
+      const vh = window.innerHeight || document.documentElement.clientHeight || 800;
+      const target = rect.top + window.scrollY + rect.height * ratio - vh * 0.25;
+      window.scrollTo({ top: Math.max(0, target), behavior: "auto" });
+    }, 120);
+  }
+
   function saveHistory(art, sourceWords, opts, imported) {
     if (state.meta && state.meta.demo) return;
     const entry = {
       id: "a" + Date.now() + Math.random().toString(36).slice(2, 7),
       createdAt: art.createdAt || Date.now(),
+      updatedAt: Date.now(),
       title: art.title,
       topic: art.topic,
       wordCount: articleWordCount(art),
@@ -2531,6 +2601,7 @@ Reading well has always required effort. The question is whether we can [[retain
     };
     state.history.unshift(entry);
     state.history = state.history.slice(0, 30);
+    state.currentHistoryId = entry.id;
     saveJSON(STORE.history, state.history);
     recordStudy();
     renderHistory();
@@ -2550,10 +2621,13 @@ Reading well has always required effort. The question is whether we can [[retain
       return;
     }
     els.historyList.innerHTML = state.history.map(function (entry) {
+      const progressText = typeof entry.readRatio === "number"
+        ? " · 已读 " + Math.round(entry.readRatio * 100) + "%"
+        : "";
       return '<div class="history-item" data-id="' + esc(entry.id) + '">' +
         '<div class="history-main" data-open="' + esc(entry.id) + '">' +
         "<strong>" + esc(entry.title) + "</strong>" +
-        "<small>" + esc(fmtDateTime(entry.createdAt)) + " · " + (entry.wordCount || 0) + " 词 · " + esc(entry.topic || "考研阅读") + "</small>" +
+        "<small>" + esc(fmtDateTime(entry.createdAt)) + " · " + (entry.wordCount || 0) + " 词 · " + esc(entry.topic || "考研阅读") + progressText + "</small>" +
         "</div>" +
         '<button class="history-open" type="button" data-open="' + esc(entry.id) + '">打开</button>' +
         '<button class="history-del" type="button" data-del="' + esc(entry.id) + '">删除</button>' +
@@ -2567,6 +2641,8 @@ Reading well has always required effort. The question is whether we can [[retain
     if (!entry) return;
     clearBatch();
     state.promptWords = null;
+    // 注意：currentHistoryId 交给 renderArticle 在记录完旧文章进度之后再切换，
+    // 否则旧文章的滚动比例会被写进新打开的这一篇
     if (!els.wordInput.value.trim()) {
       setInputWords(entry.sourceWords || []);
     }
@@ -2574,7 +2650,9 @@ Reading well has always required effort. The question is whether we can [[retain
       demo: false,
       imported: entry.imported,
       sourceWords: entry.sourceWords || [],
-      partial: !!entry.partial
+      partial: !!entry.partial,
+      historyId: entry.id,
+      restoreRatio: typeof entry.readRatio === "number" ? entry.readRatio : null
     });
     closeModal(els.historyModal);
     toast("已打开《" + entry.title + "》");
@@ -2605,6 +2683,60 @@ Reading well has always required effort. The question is whether we can [[retain
       deleted: clone(state.historyDeleted),
       clearedAt: Number(state.historyClearedAt) || 0
     };
+  }
+
+  // 当前打开的文章若是历史记录里的一篇，就更新它（改标题、记录阅读进度）并触发同步
+  function updateHistoryEntry(id, patch, options) {
+    if (!id) return false;
+    const entry = state.history.find(function (item) { return item.id === id; });
+    if (!entry) return false;
+    const opts = options || {};
+    Object.keys(patch).forEach(function (key) { entry[key] = patch[key]; });
+    if (opts.touch !== false) entry.updatedAt = Date.now();
+    if (patch.article) entry.article = patch.article;
+    saveJSON(STORE.history, state.history);
+    renderHistory();
+    emitHistoryChange();
+    return true;
+  }
+
+  /* ---------- 修改当前文章标题 ---------- */
+  function openTitleModal() {
+    if (!els.titleModal || !els.titleInput) return;
+    if (!state.article) {
+      toast("先生成或打开一篇文章");
+      return;
+    }
+    let title = state.article.title || "";
+    if (state.currentHistoryId) {
+      const entry = state.history.find(function (item) { return item.id === state.currentHistoryId; });
+      if (entry && entry.title) title = entry.title;
+    }
+    els.titleInput.value = title;
+    openModal(els.titleModal);
+    setTimeout(function () {
+      els.titleInput.focus();
+      els.titleInput.select();
+    }, 60);
+  }
+
+  function saveTitle() {
+    if (!state.article || !els.titleInput) return;
+    const title = cleanInline(els.titleInput.value) || state.article.title || "未命名文章";
+    state.article.title = title;
+    if (els.artTitle) els.artTitle.textContent = title;
+    document.title = title + " · 词境";
+    if (state.currentHistoryId) {
+      // 历史条目里也保留一份 article 的标题，避免下次打开又变回旧标题
+      const entry = state.history.find(function (item) { return item.id === state.currentHistoryId; });
+      if (entry) {
+        entry.title = title;
+        if (entry.article) entry.article.title = title;
+      }
+      updateHistoryEntry(state.currentHistoryId, { title: title, article: state.article });
+    }
+    closeModal(els.titleModal);
+    toast("标题已更新");
   }
 
   function applyHistoryState(next) {
@@ -3394,6 +3526,12 @@ Reading well has always required effort. The question is whether we can [[retain
       els.bilingualBtn.setAttribute("aria-pressed", state.showTranslation ? "true" : "false");
     });
 
+    if (els.editTitleBtn) els.editTitleBtn.addEventListener("click", openTitleModal);
+    if (els.saveTitleBtn) els.saveTitleBtn.addEventListener("click", saveTitle);
+    if (els.titleInput) els.titleInput.addEventListener("keydown", function (e) {
+      if (e.key === "Enter") { e.preventDefault(); saveTitle(); }
+    });
+
     els.clozeBtn.addEventListener("click", function () {
       state.cloze = !state.cloze;
       els.clozeBtn.setAttribute("aria-pressed", state.cloze ? "true" : "false");
@@ -3523,7 +3661,9 @@ Reading well has always required effort. The question is whether we can [[retain
     });
     window.addEventListener("scroll", function () {
       if (!els.wordPop.hidden) closePopover();
+      scheduleReadProgress();
     }, { passive: true });
+    window.addEventListener("beforeunload", function () { saveReadProgress(true); });
     window.addEventListener("resize", function () {
       if (!els.wordPop.hidden) closePopover();
     });
