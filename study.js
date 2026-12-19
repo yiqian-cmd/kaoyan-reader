@@ -74,7 +74,7 @@
   function save(key, value) {
     try {
       localStorage.setItem(key, JSON.stringify(value));
-      if (key === STORE.progress || key === STORE.plan || key === STORE.carry) {
+      if (key === STORE.progress || key === STORE.plan || key === STORE.carry || key === STORE.session) {
         try {
           window.dispatchEvent(new CustomEvent("cijing:studychange", { detail: { key: key } }));
         } catch (err) { /* ignore */ }
@@ -755,13 +755,31 @@
       "<b>" + Math.round(percent) + "%</b>";
   }
 
+  // 今天任务的总数：优先用今天会话开始时的计划（已完成的复习词已不在 buildPlan 里），
+  // 再和剩余任务、今日已完成计数取较大值，避免 "204 / 0" 或进度环超过 100%。
+  function todayTaskTotals(planToday, day) {
+    const today = todayKey();
+    const d = day || {};
+    let newTotal = planToday && planToday.newWords ? planToday.newWords.length : 0;
+    let reviewTotal = planToday && planToday.reviews ? planToday.reviews.length : 0;
+    const saved = load(STORE.session, null);
+    if (saved && saved.date === today && saved.plan) {
+      if (Array.isArray(saved.plan.newWords)) newTotal = Math.max(newTotal, saved.plan.newWords.length);
+      if (Array.isArray(saved.plan.reviews)) reviewTotal = Math.max(reviewTotal, saved.plan.reviews.length);
+    }
+    newTotal = Math.max(newTotal, Number(d.new) || 0);
+    reviewTotal = Math.max(reviewTotal, Number(d.review) || 0);
+    return { newWords: newTotal, reviews: reviewTotal };
+  }
+
   function renderProgress() {
     const today = todayKey();
     const learnedTotal = Object.keys(progress.words).length;
     const day = progress.days[today] || { done: 0, new: 0 };
     const planToday = buildPlan();
-    const target = planToday.reviews.length + planToday.newWords.length;
-    const percent = target ? (day.done / target) * 100 : 100;
+    const totals = todayTaskTotals(planToday, day);
+    const target = totals.newWords + totals.reviews;
+    const percent = target ? Math.min(100, (day.done / target) * 100) : 100;
 
     $("#studyDate").textContent = fmtCN(today) + " · 词库 " + BANK.length + " 词 · 已学 " + learnedTotal + " 词";
 
@@ -772,8 +790,8 @@
     box.appendChild(ring);
 
     const stats = [
-      ["今日新词", planToday.newWords.length, "个"],
-      ["今日复习", planToday.reviews.length, "个"],
+      ["今日新词", totals.newWords, "个"],
+      ["今日复习", totals.reviews, "个"],
       ["连续打卡", streak(), "天"]
     ];
     stats.forEach(function (s) {
@@ -803,12 +821,13 @@
     const planToday = buildPlan();
     const today = todayKey();
     const day = progress.days[today] || { new: 0, review: 0, done: 0 };
+    const totals = todayTaskTotals(planToday, day);
 
     const taskList = $("#taskList");
     taskList.innerHTML = "";
     const tasks = [
-      ["新学 " + planToday.newWords.length + " 词", day.new || 0, planToday.newWords.length],
-      ["复习 " + planToday.reviews.length + " 词", day.review || 0, planToday.reviews.length]
+      ["新学 " + totals.newWords + " 词", day.new || 0, totals.newWords],
+      ["复习 " + totals.reviews + " 词", day.review || 0, totals.reviews]
     ];
     tasks.forEach(function (t) {
       const li = el("li", t[1] >= t[2] && t[2] > 0 ? "done" : "");
@@ -823,6 +842,11 @@
     const totalToday = (day.known || 0) + (day.fuzzy || 0) + (day.unknown || 0);
     knownLi.appendChild(el("b", null, totalToday ? Math.round(((day.known || 0) / totalToday) * 100) + "%" : "—"));
     taskList.appendChild(knownLi);
+
+    const studiedCountEl = $("#studiedCount");
+    const pendingCountEl = $("#pendingCount");
+    if (studiedCountEl) studiedCountEl.textContent = String(todayStudiedDetails().length);
+    if (pendingCountEl) pendingCountEl.textContent = String(todayPendingDetails().length);
 
     // heatmap: last 14 weeks
     const heat = $("#heatmap");
@@ -1032,6 +1056,95 @@
     };
   }
 
+  /* ---------- 今日已背 / 今天没背的词表 ---------- */
+  const STUDY_STATUS_LABEL = { known: "认识", fuzzy: "模糊", unknown: "生词" };
+  const STUDY_STATUS_ORDER = { unknown: 0, fuzzy: 1, known: 2 };
+
+  function todayStudiedDetails() {
+    const today = todayKey();
+    return Object.keys(progress.words).filter(function (w) {
+      return progress.words[w] && progress.words[w].last === today;
+    }).map(function (w) {
+      const rec = progress.words[w];
+      const item = BY_WORD.get(w) || {};
+      return {
+        word: w,
+        phonetic: item.p || "",
+        meaning: item.m || "",
+        status: rec.lastStatus || "",
+        statusLabel: STUDY_STATUS_LABEL[rec.lastStatus] || "已背",
+        statusClass: rec.lastStatus || ""
+      };
+    }).sort(function (a, b) {
+      const ra = Object.prototype.hasOwnProperty.call(STUDY_STATUS_ORDER, a.status) ? STUDY_STATUS_ORDER[a.status] : 3;
+      const rb = Object.prototype.hasOwnProperty.call(STUDY_STATUS_ORDER, b.status) ? STUDY_STATUS_ORDER[b.status] : 3;
+      if (ra !== rb) return ra - rb;
+      return a.word.localeCompare(b.word);
+    });
+  }
+
+  function todayPendingDetails() {
+    const today = todayKey();
+    const task = todayTaskPlan();
+    const seen = new Set();
+    const out = [];
+    function add(word, kind) {
+      if (!word || seen.has(word)) return;
+      seen.add(word);
+      const rec = progress.words[word];
+      if (rec && rec.last === today) return;
+      const item = BY_WORD.get(word) || {};
+      out.push({ word: word, phonetic: item.p || "", meaning: item.m || "", kind: kind });
+    }
+    task.reviews.forEach(function (w) { add(w, "review"); });
+    task.newWords.forEach(function (w) { add(w, "new"); });
+    return out;
+  }
+
+  function escapeHtml(value) {
+    return String(value == null ? "" : value).replace(/[&<>"']/g, function (ch) {
+      return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[ch];
+    });
+  }
+
+  function openTodayWordsModal(mode) {
+    const modal = $("#todayWordsModal");
+    if (!modal) return;
+    const studied = mode !== "pending";
+    const list = studied ? todayStudiedDetails() : todayPendingDetails();
+    const titleEl = $("#todayWordsTitle");
+    const noteEl = $("#todayWordsNote");
+    const box = $("#todayWordList");
+    if (titleEl) titleEl.textContent = studied ? "今日已背单词" : "今日没背的单词";
+    if (noteEl) {
+      noteEl.textContent = studied
+        ? "今天已经背过的全部单词，共 " + list.length + " 个（生词 → 模糊 → 认识）。"
+        : "今天任务里还没有背的单词，共 " + list.length + " 个（复习词在前，新词在后）。";
+    }
+    if (box) {
+      if (!list.length) {
+        box.innerHTML = '<div class="today-word-empty">' +
+          (studied ? "今天还没有背词记录。点「开始今天的 " + plan.dailyNew + " 词」开始吧。" : "今天的任务词已经全部背完了。") +
+          "</div>";
+      } else {
+        box.innerHTML = list.map(function (w) {
+          const tag = studied
+            ? '<span class="today-word-tag ' + escapeHtml(w.statusClass) + '">' + escapeHtml(w.statusLabel) + "</span>"
+            : '<span class="today-word-tag kind">' + (w.kind === "review" ? "复习" : "新词") + "</span>";
+          return '<div class="today-word-row">' +
+            '<div class="today-word-top"><span class="today-word-main"><strong>' + escapeHtml(w.word) + "</strong>" +
+            (w.phonetic ? '<span class="today-word-phon">[' + escapeHtml(w.phonetic) + "]</span>" : "") +
+            "</span>" + tag + "</div>" +
+            '<div class="today-word-meaning">' + escapeHtml(w.meaning || "（暂无释义）") + "</div>" +
+            "</div>";
+        }).join("");
+      }
+    }
+    $$(".modal").forEach(function (m) { if (m !== modal) m.hidden = true; });
+    modal.hidden = false;
+    document.body.classList.add("modal-open");
+  }
+
   function sendToReader() {
     const words = todayWords(TODAY_WORD_LIMIT);
     if (!words.length) {
@@ -1063,8 +1176,54 @@
     return {
       plan: cloneJSON(plan),
       progress: cloneJSON(progress),
-      carry: load(STORE.carry, [])
+      carry: load(STORE.carry, []),
+      session: cloneJSON(load(STORE.session, null))
     };
+  }
+
+  // 把合并后的会话（今天的队列和进行位置）应用到本机，让手机和电脑停在同一张卡片
+  function applySessionState(nextSession) {
+    const today = todayKey();
+    const valid = nextSession && typeof nextSession === "object" && nextSession.date === today &&
+      Array.isArray(nextSession.queue) && nextSession.queue.length;
+    if (!valid) {
+      const saved = load(STORE.session, null);
+      if (saved && saved.date !== today) {
+        try { localStorage.removeItem(STORE.session); } catch (err) { /* ignore */ }
+        if (state.session) { state.session = null; state.queue = []; state.index = 0; }
+      }
+      return false;
+    }
+    const index = Math.min(Math.max(0, Number(nextSession.index) || 0), nextSession.queue.length);
+    const saved = load(STORE.session, null);
+    const sameQueue = saved && Array.isArray(saved.queue) &&
+      JSON.stringify(saved.queue) === JSON.stringify(nextSession.queue);
+    if (sameQueue && Number(saved.index) === index && state.session) {
+      // 队列和位置都没变，不打断当前界面，只更新存档
+      save(STORE.session, { date: nextSession.date, queue: nextSession.queue, index: index, plan: nextSession.plan || null });
+      return false;
+    }
+    const planForSession = nextSession.plan || buildPlan();
+    save(STORE.session, { date: nextSession.date, queue: nextSession.queue, index: index, plan: planForSession });
+    state.queue = nextSession.queue.slice();
+    state.index = index;
+    state.revealed = false;
+    state.spellingValue = "";
+    state.lastSpoken = "";
+    state.session = {
+      plan: planForSession,
+      newSet: new Set((planForSession && planForSession.newWords) || []),
+      total: state.queue.length,
+      startReviews: (planForSession && planForSession.reviews && planForSession.reviews.length) || 0,
+      startNew: (planForSession && planForSession.newWords && planForSession.newWords.length) || 0,
+      results: { known: 0, fuzzy: 0, unknown: 0 },
+      mistakes: []
+    };
+    if (state.mode === "study") {
+      if (state.index >= state.queue.length) finishSession();
+      else renderCard();
+    }
+    return true;
   }
 
   function importState(next) {
@@ -1077,9 +1236,10 @@
     save(STORE.plan, plan);
     save(STORE.progress, progress);
     save(STORE.carry, nextCarry);
+    applySessionState(next.session);
+    renderProgress();
+    renderSide();
     if (!isSessionActive()) {
-      renderProgress();
-      renderSide();
       if (state.mode === "study" && !state.session) {
         const saved = load(STORE.session, null);
         if (saved && saved.date === todayKey() && Array.isArray(saved.queue) && saved.index < saved.queue.length) {
@@ -1117,6 +1277,8 @@
         }
       } else if (state.index < state.queue.length) {
         renderCard();
+      } else {
+        finishSession();
       }
     }
     save(STORE.plan, plan);
@@ -1173,6 +1335,10 @@
       $$("#orderSeg button").forEach(function (b) { b.classList.toggle("active", b === btn); });
     });
     $("#studyToReadBtn").addEventListener("click", sendToReader);
+    const studiedBtn = $("#viewStudiedBtn");
+    if (studiedBtn) studiedBtn.addEventListener("click", function () { openTodayWordsModal("studied"); });
+    const pendingBtn = $("#viewPendingBtn");
+    if (pendingBtn) pendingBtn.addEventListener("click", function () { openTodayWordsModal("pending"); });
     $$(".close-modal").forEach(function (btn) {
       btn.addEventListener("click", function () {
         const modal = btn.closest(".modal");
@@ -1199,6 +1365,9 @@
     todayWords: todayWords,
     todayWordTotal: todayWordTotal,
     todayTaskCounts: todayTaskCounts,
+    todayStudiedDetails: todayStudiedDetails,
+    todayPendingDetails: todayPendingDetails,
+    openTodayWordsModal: openTodayWordsModal,
     todayWordLimit: TODAY_WORD_LIMIT,
     get plan() { return plan; },
     get progress() { return progress; },

@@ -184,12 +184,88 @@
     return {
       plan: mergePlan(l.plan, r.plan),
       progress: mergeProgress(l.progress, r.progress),
-      carry: mergeCarry(l.carry, r.carry)
+      carry: mergeCarry(l.carry, r.carry),
+      session: mergeSession(l.session, r.session)
     };
+  }
+
+  /* 当前学习会话（今天的队列和进行到第几个词）。
+     两台设备各自背同一批词时，谁的进度更靠前就采用谁；队列相同则按稳定序列化取一个，保证两端一致。 */
+  function normalizeSession(raw) {
+    if (!isObject(raw)) return null;
+    if (typeof raw.date !== "string" || !Array.isArray(raw.queue)) return null;
+    const index = Math.max(0, Number(raw.index) || 0);
+    return {
+      date: raw.date,
+      queue: raw.queue.slice(),
+      index: index,
+      plan: isObject(raw.plan) ? raw.plan : null
+    };
+  }
+
+  function mergeSession(a, b) {
+    const sa = normalizeSession(a);
+    const sb = normalizeSession(b);
+    if (!sa) return sb;
+    if (!sb) return sa;
+    if (sa.date !== sb.date) return sa.date > sb.date ? sa : sb;
+    if (sa.index !== sb.index) return sa.index > sb.index ? sa : sb;
+    return stableStringify(sa) >= stableStringify(sb) ? sa : sb;
+  }
+
+  /* 阅读历史合并：
+     - 按文章 id 取并集，同一 id 以内容较完整（稳定序列化较大）的为准；
+     - deleted 记录删除墓碑，clearedAt 记录清空时间，避免另一台设备把已删文章“复活”；
+     - 按生成时间倒序，最多保留 30 篇。 */
+  function mergeHistoryStates(a, b) {
+    const pa = isObject(a) ? a : {};
+    const pb = isObject(b) ? b : {};
+    const clearedAt = Math.max(Number(pa.clearedAt) || 0, Number(pb.clearedAt) || 0);
+
+    const deleted = {};
+    [pa.deleted, pb.deleted].forEach(function (map) {
+      if (!isObject(map)) return;
+      Object.keys(map).forEach(function (id) {
+        const t = Number(map[id]) || 0;
+        if (!deleted[id] || t > deleted[id]) deleted[id] = t;
+      });
+    });
+
+    const byId = {};
+    [pa.history, pb.history].forEach(function (list) {
+      if (!Array.isArray(list)) return;
+      list.forEach(function (entry) {
+        if (!isObject(entry) || !entry.id || !entry.article) return;
+        const prev = byId[entry.id];
+        if (!prev || stableStringify(entry) >= stableStringify(prev)) byId[entry.id] = entry;
+      });
+    });
+
+    const history = Object.keys(byId).map(function (id) { return byId[id]; }).filter(function (entry) {
+      if (deleted[entry.id]) return false;
+      const created = Number(entry.createdAt) || 0;
+      if (clearedAt > 0 && created > 0 && created <= clearedAt) return false;
+      return true;
+    }).sort(function (x, y) {
+      const tx = Number(x.createdAt) || 0;
+      const ty = Number(y.createdAt) || 0;
+      if (ty !== tx) return ty - tx;
+      return String(x.id).localeCompare(String(y.id));
+    }).slice(0, 30);
+
+    // 删除墓碑只保留最近 60 天，防止 Gist 越滚越大；当前仍在本地的 id 不清理
+    const cutoff = Date.now() - 60 * 24 * 3600 * 1000;
+    Object.keys(deleted).forEach(function (id) {
+      if (Number(deleted[id]) < cutoff && !byId[id]) delete deleted[id];
+    });
+
+    return { history: clone(history), deleted: deleted, clearedAt: clearedAt };
   }
 
   return {
     mergeStates: mergeStates,
+    mergeHistoryStates: mergeHistoryStates,
+    mergeSession: mergeSession,
     mergePlan: mergePlan,
     mergeProgress: mergeProgress,
     mergeCarry: mergeCarry,

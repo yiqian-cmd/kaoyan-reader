@@ -1,7 +1,7 @@
 /* ============================================================
-   词境 · 背词进度云同步
-   通过 GitHub Gist 在手机 / 电脑之间同步背词进度。
-   只上传学习计划、背词进度和今日顺延词单，不包含 API Key 和阅读历史。
+   词境 · 背词进度与阅读历史云同步
+   通过 GitHub Gist 在手机 / 电脑之间同步背词进度和阅读历史。
+   不上传 API Key、模型设置。
    ============================================================ */
 (function () {
   "use strict";
@@ -70,6 +70,19 @@
     return study.exportState();
   }
 
+  function readHistory() {
+    const ci = window.CIJING;
+    if (!ci || typeof ci.getHistoryState !== "function") {
+      return { history: [], deleted: {}, clearedAt: 0 };
+    }
+    const snapshot = ci.getHistoryState() || {};
+    return {
+      history: Array.isArray(snapshot.history) ? snapshot.history : [],
+      deleted: snapshot.deleted && typeof snapshot.deleted === "object" && !Array.isArray(snapshot.deleted) ? snapshot.deleted : {},
+      clearedAt: Number(snapshot.clearedAt) || 0
+    };
+  }
+
   /* ---------- GitHub API ---------- */
 
   async function gh(path, options) {
@@ -135,7 +148,7 @@
     return null;
   }
 
-  async function readRemoteStudy(gist) {
+  async function readRemoteData(gist) {
     if (!gist) return null;
     const file = gist.files && gist.files[SYNC_FILE];
     if (!file) return null;
@@ -151,17 +164,30 @@
       throw new Error("云端进度不是合法 JSON，已停止同步以保护本地数据");
     }
     if (!data || typeof data !== "object") return null;
-    if (data.study && typeof data.study === "object") return data.study;
-    if (data.plan || data.progress) return data;
+    const emptyHistory = { history: [], deleted: {}, clearedAt: 0 };
+    if (data.study && typeof data.study === "object") {
+      return {
+        study: data.study,
+        historyState: {
+          history: Array.isArray(data.history) ? data.history : [],
+          deleted: data.historyDeleted && typeof data.historyDeleted === "object" && !Array.isArray(data.historyDeleted) ? data.historyDeleted : {},
+          clearedAt: Number(data.historyClearedAt) || 0
+        }
+      };
+    }
+    if (data.plan || data.progress) return { study: data, historyState: emptyHistory };
     return null;
   }
 
-  async function writeRemoteStudy(gistId, study) {
+  async function writeRemoteData(gistId, study, historyState) {
     const envelope = {
-      version: 1,
+      version: 2,
       updatedAt: Date.now(),
       deviceId: cfg.deviceId,
-      study: study
+      study: study,
+      history: historyState.history,
+      historyDeleted: historyState.deleted,
+      historyClearedAt: historyState.clearedAt
     };
     const files = {};
     files[SYNC_FILE] = { content: JSON.stringify(envelope) };
@@ -212,12 +238,18 @@
     try {
       const localStudy = readStudy();
       if (!localStudy) throw new Error("背词模块还没有准备好，请稍后再试");
+      const localHistory = readHistory();
       const gist = await resolveGist();
-      const remoteStudy = gist ? await readRemoteStudy(gist) : null;
+      const remote = gist ? await readRemoteData(gist) : null;
+      const remoteStudy = remote ? remote.study : null;
+      const remoteHistory = remote ? remote.historyState : { history: [], deleted: {}, clearedAt: 0 };
       const mergedStudy = CORE.mergeStates(localStudy, remoteStudy);
-      const localChanged = CORE.stableStringify(localStudy) !== CORE.stableStringify(mergedStudy);
-      const remoteChanged = !gist || !remoteStudy || CORE.stableStringify(remoteStudy) !== CORE.stableStringify(mergedStudy);
-      if (localChanged) {
+      const mergedHistory = CORE.mergeHistoryStates(localHistory, remoteHistory);
+      const localStudyChanged = CORE.stableStringify(localStudy) !== CORE.stableStringify(mergedStudy);
+      const localHistoryChanged = CORE.stableStringify(localHistory) !== CORE.stableStringify(mergedHistory);
+      const remoteStudyChanged = !gist || !remoteStudy || CORE.stableStringify(remoteStudy) !== CORE.stableStringify(mergedStudy);
+      const remoteHistoryChanged = !gist || !remote || CORE.stableStringify(remoteHistory) !== CORE.stableStringify(mergedHistory);
+      if (localStudyChanged) {
         applying = true;
         try {
           window.CIJING_STUDY.importState(mergedStudy);
@@ -225,9 +257,17 @@
           applying = false;
         }
       }
+      if (localHistoryChanged && window.CIJING && typeof window.CIJING.applyHistoryState === "function") {
+        applying = true;
+        try {
+          window.CIJING.applyHistoryState(mergedHistory);
+        } finally {
+          applying = false;
+        }
+      }
       let gistId = gist ? gist.id : "";
-      if (remoteChanged) {
-        gistId = await writeRemoteStudy(gistId, mergedStudy);
+      if (remoteStudyChanged || remoteHistoryChanged) {
+        gistId = await writeRemoteData(gistId, mergedStudy, mergedHistory);
         cfg.gistId = gistId;
       } else if (gistId && cfg.gistId !== gistId) {
         cfg.gistId = gistId;
@@ -297,9 +337,9 @@
     const summary = document.getElementById("syncPlanSummary");
     if (summary) {
       if (!cfg.token) {
-        summary.textContent = "未开启。开启后手机和电脑可以各自背词，进度自动合并（不含 API Key）。";
+        summary.textContent = "未开启。开启后手机和电脑可以各自背词、读文章，背词进度和阅读历史自动合并（不含 API Key）。";
       } else if (status.kind === "syncing") {
-        summary.textContent = "正在同步背词进度…";
+        summary.textContent = "正在同步背词进度和阅读历史…";
       } else if (status.kind === "bad") {
         summary.textContent = "同步异常：" + (cfg.lastError || "请打开同步设置查看");
       } else {
@@ -417,6 +457,10 @@
     }
 
     window.addEventListener("cijing:studychange", function () {
+      if (applying || !cfg.token) return;
+      schedule(2200);
+    });
+    window.addEventListener("cijing:historychange", function () {
       if (applying || !cfg.token) return;
       schedule(2200);
     });

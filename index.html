@@ -7,11 +7,11 @@
   <meta name="description" content="红宝书考研词汇：每天新学 100 词、按艾宾浩斯复习，再把当天单词读成一篇考研阅读。">
   <title>词境 · 红宝书每日背词</title>
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%23a63d2c'/%3E%3Cpath d='M19 19h26v6H19zm0 11h26v6H19zm0 11h17v6H19z' fill='%23fdf8ee'/%3E%3C/svg%3E">
-  <link rel="stylesheet" href="styles.css?v=20261217d">
+  <link rel="stylesheet" href="styles.css?v=20261219b">
   <script src="redbook_words.js" defer></script>
-  <script src="app.js?v=20261217d" defer></script>
-  <script src="study.js?v=20261217d" defer></script>
-  <script src="sync-core.js?v=20261217d" defer></script>
+  <script src="app.js?v=20261219b" defer></script>
+  <script src="study.js?v=20261219b" defer></script>
+  <script src="sync-core.js?v=20261219b" defer></script>
   <script src="sync.js" defer></script>
 </head>
 <body>
@@ -186,8 +186,9 @@
             <span class="badge-ghost" id="artDate"></span>
           </div>
           <div class="article-actions">
-            <button class="tool-btn" id="bilingualBtn" type="button" aria-pressed="true" title="显示 / 隐藏逐段中文翻译">双语</button>
+            <button class="tool-btn" id="bilingualBtn" type="button" aria-pressed="false" title="显示 / 隐藏整段中文翻译（默认隐藏）">双语</button>
             <button class="tool-btn" id="clozeBtn" type="button" aria-pressed="false" title="遮住目标词，点击空格回忆">挖空</button>
+            <button class="tool-btn" id="grammarBtn" type="button" aria-pressed="false" title="AI 拆解长难句和语法结构">语法</button>
             <button class="tool-btn" id="regenerateBtn" type="button" title="用同一份词单再生成一篇">换一篇</button>
             <button class="tool-btn" id="exportBtn" type="button" title="导出 Markdown">导出</button>
             <button class="tool-btn" id="printBtn" type="button" title="打印">打印</button>
@@ -195,7 +196,7 @@
         </div>
         <h2 class="article-title" id="artTitle"></h2>
         <div class="article-meta" id="artMeta"></div>
-        <p class="article-tip">点击文中任意单词查看音标、释义与搭配；用「挖空」遮住目标词自测。</p>
+        <p class="article-tip">点击单词查音标和释义；<b>选中一句话或几个词</b>，下方会给出中文翻译；整段翻译默认隐藏，需要时点「双语」。</p>
         <div class="article-body" id="articleBody"></div>
         <div class="article-foot" id="coverageBox"></div>
         <div class="batch-bar" id="batchBar" hidden>
@@ -206,6 +207,15 @@
           </div>
           <button class="primary-btn small" id="nextBatchBtn" type="button">生成下一篇（剩 10 词）</button>
         </div>
+
+        <section class="grammar-section" id="grammarSection" hidden>
+          <div class="section-heading">
+            <span class="kicker">GRAMMAR</span>
+            <h3>语法解析 <em id="grammarCount"></em></h3>
+            <p>AI 挑出文章里的长难句，逐句拆结构、讲语法点；重读文章时可以对照看。</p>
+          </div>
+          <div class="grammar-list" id="grammarList"></div>
+        </section>
 
         <section class="questions" id="questionsSection" hidden>
           <div class="section-heading">
@@ -264,6 +274,14 @@
           <ul class="task-list" id="taskList"></ul>
         </div>
         <div class="side-block">
+          <span class="kicker">TODAY'S WORDS</span>
+          <h3>今日词表</h3>
+          <div class="today-word-actions">
+            <button class="ghost-btn small" id="viewStudiedBtn" type="button">已背 <b id="studiedCount">0</b></button>
+            <button class="ghost-btn small" id="viewPendingBtn" type="button">没背 <b id="pendingCount">0</b></button>
+          </div>
+        </div>
+        <div class="side-block">
           <span class="kicker">CALENDAR</span>
           <h3>打卡日历</h3>
           <div class="heatmap" id="heatmap"></div>
@@ -286,6 +304,15 @@
   </footer>
 
   <div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+  <div class="selection-bar" id="selectionBar" hidden role="dialog" aria-label="选中内容翻译">
+    <div class="selection-head">
+      <span class="kicker">SELECTION</span>
+      <button class="sel-close" id="selectionClose" type="button" aria-label="关闭">×</button>
+    </div>
+    <p class="selection-source" id="selectionSource"></p>
+    <div class="selection-result" id="selectionResult"></div>
+  </div>
 
   <div class="word-pop" id="wordPop" hidden role="dialog" aria-label="单词释义">
     <button class="pop-close" id="popClose" type="button" aria-label="关闭">×</button>
@@ -416,7 +443,7 @@
         <div><span class="kicker">SYNC</span><h3 id="syncTitle">跨设备同步</h3></div>
         <button class="icon-btn close-modal" type="button" aria-label="关闭">×</button>
       </div>
-      <p class="modal-note">背词进度通过你自己的 GitHub 私密 Gist 同步，不经过本应用的服务器。手机和电脑打开同一个网址、填同一个 GitHub Token，就会自动合并背词进度（不含 API Key 和阅读历史）。</p>
+      <p class="modal-note">背词进度和阅读历史（生成的文章）通过你自己的 GitHub 私密 Gist 同步，不经过本应用的服务器。手机和电脑打开同一个网址、填同一个 GitHub Token，就会自动合并背词进度和读过的文章（不含 API Key、模型设置和 Gist Token 本身）。</p>
       <details class="sync-help">
         <summary>怎么获取 Token？</summary>
         <ol>
@@ -442,7 +469,7 @@
         <button class="ghost-btn" id="syncNow" type="button">立即同步</button>
         <button class="primary-btn" id="syncSave" type="button">保存并同步</button>
       </div>
-      <p class="fine">Token 只保存在当前浏览器的 localStorage，同步请求只发往 api.github.com；请勿在公共电脑保存。云端只保存背词计划与进度，不保存 API Key、阅读历史或文章。同一进度在两台设备上按「最后一次操作」合并；重置进度会同步清空。</p>
+      <p class="fine">Token 只保存在当前浏览器的 localStorage，同步请求只发往 api.github.com；请勿在公共电脑保存。云端只保存背词计划、进度和阅读历史，不保存 API Key 或模型设置。同一进度在两台设备上按「最后一次操作」合并；重置进度会同步清空。历史文章按标题和生成时间合并，最多保留 30 篇，删除会同步到其他设备。</p>
     </div>
   </div>
 
@@ -503,12 +530,24 @@
         <div><span class="kicker">ARCHIVE</span><h3 id="historyTitle">读过的文章</h3></div>
         <button class="icon-btn close-modal" type="button" aria-label="关闭">×</button>
       </div>
-      <p class="modal-note">保存在本机，最多保留 30 篇。打开旧文章可以继续做题、标记单词。</p>
+      <p class="modal-note">最多保留 30 篇。开启云同步后，读过的文章会在手机和电脑之间自动合并；打开旧文章可以继续做题、标记单词。</p>
       <div class="history-list" id="historyList"></div>
       <div class="modal-actions">
         <button class="text-btn danger" id="clearHistory" type="button">清空历史</button>
         <span class="history-count" id="historyCount"></span>
       </div>
+    </div>
+  </div>
+
+  <!-- 今日词表 -->
+  <div class="modal" id="todayWordsModal" hidden>
+    <div class="modal-card wide" role="dialog" aria-modal="true" aria-labelledby="todayWordsTitle">
+      <div class="modal-head">
+        <div><span class="kicker">TODAY'S WORDS</span><h3 id="todayWordsTitle">今日已背</h3></div>
+        <button class="icon-btn close-modal" type="button" aria-label="关闭">×</button>
+      </div>
+      <p class="modal-note" id="todayWordsNote"></p>
+      <div class="today-word-list" id="todayWordList"></div>
     </div>
   </div>
 </body>

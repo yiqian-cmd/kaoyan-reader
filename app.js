@@ -12,8 +12,11 @@
   const STORE = {
     settings: "cijing.settings.v1",
     history: "cijing.history.v1",
+    historyDeleted: "cijing.historyDeleted.v1",
+    historyClearedAt: "cijing.historyClearedAt.v1",
     stats: "cijing.stats.v1",
     dict: "cijing.dict.v1",
+    translate: "cijing.translate.v1",
     draft: "cijing.draft.v1",
     theme: "cijing.theme.v1"
   };
@@ -455,16 +458,21 @@ Reading well has always required effort. The question is whether we can [[retain
     settings: loadJSON(STORE.settings, DEFAULT_SETTINGS, true),
     stats: loadJSON(STORE.stats, { days: [], total: 0, words: {} }),
     history: loadJSON(STORE.history, []),
+    historyDeleted: loadJSON(STORE.historyDeleted, {}),
+    historyClearedAt: Number(loadJSON(STORE.historyClearedAt, 0)) || 0,
     article: null,
     meta: null,
     answers: {},
     submitted: false,
     busy: false,
     proxyReady: false,
-    showTranslation: true,
+    showTranslation: false,
     cloze: false,
     batch: null,
     promptWords: null,
+    selection: { text: "", seq: 0 },
+    grammar: null,
+    grammarBusy: false,
     toastTimer: 0,
     statusTimer: 0,
     statusStart: 0,
@@ -478,6 +486,8 @@ Reading well has always required effort. The question is whether we can [[retain
   if (!Array.isArray(state.stats.days)) state.stats.days = [];
   if (!state.stats.words || typeof state.stats.words !== "object") state.stats.words = {};
   if (!Array.isArray(state.history)) state.history = [];
+  if (!state.historyDeleted || typeof state.historyDeleted !== "object" || Array.isArray(state.historyDeleted)) state.historyDeleted = {};
+  if (typeof state.historyClearedAt !== "number") state.historyClearedAt = 0;
   if (!state.dict || typeof state.dict !== "object" || Array.isArray(state.dict)) state.dict = {};
   if (!state.settings || typeof state.settings !== "object" || Array.isArray(state.settings)) {
     state.settings = clone(DEFAULT_SETTINGS);
@@ -515,6 +525,10 @@ Reading well has always required effort. The question is whether we can [[retain
     batchTitle: $("#batchTitle"),
     batchHint: $("#batchHint"),
     nextBatchBtn: $("#nextBatchBtn"),
+    grammarBtn: $("#grammarBtn"),
+    grammarSection: $("#grammarSection"),
+    grammarList: $("#grammarList"),
+    grammarCount: $("#grammarCount"),
     questionsSection: $("#questionsSection"),
     questions: $("#questions"),
     qCount: $("#qCount"),
@@ -528,6 +542,10 @@ Reading well has always required effort. The question is whether we can [[retain
     regenerateBtn: $("#regenerateBtn"),
     exportBtn: $("#exportBtn"),
     toast: $("#toast"),
+    selectionBar: $("#selectionBar"),
+    selectionSource: $("#selectionSource"),
+    selectionResult: $("#selectionResult"),
+    selectionClose: $("#selectionClose"),
     wordPop: $("#wordPop"),
     popContent: $("#popContent"),
     popClose: $("#popClose"),
@@ -1783,7 +1801,9 @@ Reading well has always required effort. The question is whether we can [[retain
     state.answers = {};
     state.submitted = false;
     state.cloze = false;
+    resetGrammar();
     closePopover();
+    hideSelectionBar();
 
     const sourceWords = state.meta.sourceWords || [];
     const paragraphs = splitParagraphs(art.passage);
@@ -1920,6 +1940,144 @@ Reading well has always required effort. The question is whether we can [[retain
         '<div class="status-row">' + statusButtons + "</div>" +
         "</div>";
     }).join("");
+  }
+
+  /* ----------------------------------------------------------
+     语法解析（AI 拆解长难句）
+     ---------------------------------------------------------- */
+
+  const GRAMMAR_SYSTEM_PROMPT =
+    "你是一位考研英语语法老师，擅长把长难句拆成主干（主谓宾/主系表）、从句、非谓语和插入语。" +
+    "你只输出合法 JSON，不输出 Markdown 代码块、前后缀说明或任何多余文字。";
+
+  function grammarPassageText() {
+    if (!state.article) return "";
+    return stripMarkers(state.article.passage || "").replace(/\s+/g, " ").trim();
+  }
+
+  function resetGrammar() {
+    state.grammar = null;
+    state.grammarBusy = false;
+    if (els.grammarSection) els.grammarSection.hidden = true;
+    if (els.grammarList) els.grammarList.innerHTML = "";
+    if (els.grammarCount) els.grammarCount.textContent = "";
+    if (els.grammarBtn) {
+      els.grammarBtn.disabled = false;
+      els.grammarBtn.setAttribute("aria-pressed", "false");
+      els.grammarBtn.textContent = "语法";
+    }
+  }
+
+  function normalizeGrammarList(raw) {
+    let list = [];
+    if (Array.isArray(raw)) list = raw;
+    else if (raw && typeof raw === "object") {
+      ["sentences", "items", "analysis", "grammar", "data"].some(function (key) {
+        if (Array.isArray(raw[key])) { list = raw[key]; return true; }
+        return false;
+      });
+    }
+    return list.map(function (item) {
+      if (!item || typeof item !== "object") return null;
+      const sentence = cleanInline(item.sentence || item.text || item.original || "");
+      if (!sentence) return null;
+      let points = item.points || item.grammarPoints || item.notes || [];
+      if (typeof points === "string") points = points.split(/[；;\n]/);
+      if (!Array.isArray(points)) points = [];
+      points = points.map(function (p) { return cleanInline(p); }).filter(Boolean).slice(0, 6);
+      return {
+        sentence: sentence,
+        pattern: cleanInline(item.pattern || item.type || item.grammar || ""),
+        structure: cleanInline(item.structure || item.analysis || item.structure_note || ""),
+        points: points,
+        translation: cleanInline(item.translation || item.meaning || item.zh || "")
+      };
+    }).filter(Boolean);
+  }
+
+  function renderGrammar() {
+    if (!els.grammarList) return;
+    const items = state.grammar || [];
+    els.grammarCount.textContent = items.length ? items.length + " 句" : "";
+    els.grammarList.innerHTML = items.map(function (item, index) {
+      const points = item.points && item.points.length
+        ? '<ul class="grammar-points">' + item.points.map(function (p) { return "<li>" + esc(p) + "</li>"; }).join("") + "</ul>"
+        : "";
+      return '<div class="grammar-card">' +
+        '<div class="grammar-card-head"><span class="grammar-num">' + (index + 1) + "</span>" +
+        '<p class="grammar-sentence">' + esc(item.sentence) + "</p></div>" +
+        (item.pattern ? '<div class="grammar-pattern">' + esc(item.pattern) + "</div>" : "") +
+        (item.structure ? '<p class="grammar-structure"><b>结构：</b>' + esc(item.structure) + "</p>" : "") +
+        points +
+        (item.translation ? '<p class="grammar-trans"><b>译文：</b>' + esc(item.translation) + "</p>" : "") +
+        "</div>";
+    }).join("");
+  }
+
+  function setGrammarError(message) {
+    els.grammarSection.hidden = false;
+    els.grammarCount.textContent = "";
+    els.grammarList.innerHTML =
+      '<div class="grammar-error"><p>' + esc(message) + "</p>" +
+      '<button class="ghost-btn small" id="grammarRetryBtn" type="button">重新解析</button></div>';
+    const retryBtn = $("#grammarRetryBtn");
+    if (retryBtn) retryBtn.addEventListener("click", function () {
+      state.grammar = null;
+      analyzeGrammar();
+    });
+  }
+
+  async function analyzeGrammar() {
+    if (!state.article) {
+      toast("先生成或打开一篇文章");
+      return;
+    }
+    if (state.grammarBusy) return;
+    // 已有解析结果：再点一次收起 / 展开
+    if (state.grammar && state.grammar.length) {
+      els.grammarSection.hidden = !els.grammarSection.hidden;
+      els.grammarBtn.setAttribute("aria-pressed", els.grammarSection.hidden ? "false" : "true");
+      if (!els.grammarSection.hidden) els.grammarSection.scrollIntoView({ behavior: "smooth", block: "start" });
+      return;
+    }
+    const cfg = ensureModelReady();
+    if (!cfg) return;
+    const passage = grammarPassageText();
+    if (!passage) { toast("这篇文章没有正文"); return; }
+
+    state.grammarBusy = true;
+    els.grammarBtn.disabled = true;
+    els.grammarBtn.textContent = "解析中…";
+    els.grammarSection.hidden = false;
+    els.grammarCount.textContent = "生成中";
+    els.grammarList.innerHTML = '<div class="grammar-loading">正在让 AI 挑出长难句并拆解语法结构，通常需要 10–30 秒…</div>';
+    els.grammarSection.scrollIntoView({ behavior: "smooth", block: "start" });
+
+    try {
+      const instruction =
+        "下面是一篇考研英语阅读文章。请挑出 4—6 个最难或最典型的句子（优先长难句：含从句、非谓语、倒装、插入语或并列结构），逐句做语法解析。\n" +
+        "文章：\n" + passage + "\n\n" +
+        "只输出 JSON，结构如下：\n" +
+        '{"sentences":[{"sentence":"原文整句（英文，照抄原文）","pattern":"句型（如：主句 + that 宾语从句 + 定语从句）","structure":"成分拆解：主语 …；谓语 …；宾语 …；修饰/从句 …","points":["语法点 1","语法点 2","语法点 3"],"translation":"这句的中文翻译"}]}\n' +
+        "要求：sentence 必须能在原文中找到；structure 用中文按成分说明；points 至少 2 条，讲清从句类型、非谓语、指代或逻辑关系；translation 通顺准确。";
+      const content = await callChat(cfg, [
+        { role: "system", content: GRAMMAR_SYSTEM_PROMPT },
+        { role: "user", content: instruction }
+      ], { jsonMode: true, maxTokens: 4000, timeout: 120000 });
+      const data = parseJsonLoose(content);
+      const items = normalizeGrammarList(data);
+      if (!items.length) throw new Error("AI 没有返回可用的语法解析");
+      state.grammar = items;
+      renderGrammar();
+      els.grammarBtn.setAttribute("aria-pressed", "true");
+    } catch (err) {
+      const message = typeof friendlyApiError === "function" ? friendlyApiError(err) : String((err && err.message) || "语法解析失败");
+      setGrammarError("语法解析失败：" + message);
+    } finally {
+      state.grammarBusy = false;
+      els.grammarBtn.disabled = false;
+      els.grammarBtn.textContent = "语法";
+    }
   }
 
   function setWordStatus(word, status) {
@@ -2093,6 +2251,108 @@ Reading well has always required effort. The question is whether we can [[retain
   }
 
   /* ----------------------------------------------------------
+     选中文本翻译：选中文章里的句子或几个词后，在页面底部显示中文翻译
+     ---------------------------------------------------------- */
+
+  let selectionTimer = 0;
+
+  function currentArticleSelection() {
+    if (!els.articleBody) return "";
+    const sel = window.getSelection ? window.getSelection() : null;
+    if (!sel || !sel.rangeCount || sel.isCollapsed) return "";
+    const range = sel.getRangeAt(0);
+    const node = range.commonAncestorContainer;
+    if (node !== els.articleBody && !els.articleBody.contains(node)) return "";
+    const text = String(sel).replace(/\s+/g, " ").trim();
+    if (!text) return "";
+    return text.length > 1200 ? text.slice(0, 1200) : text;
+  }
+
+  // 选中的是一个单词时优先用文章注释 / 本地词库，不必调用模型
+  function localSelectionNote(text) {
+    if (!/^[A-Za-z][A-Za-z'’-]*$/.test(text)) return "";
+    const key = text.toLowerCase();
+    const note = noteFor(key) || localWordNote(key);
+    if (!note) return "";
+    return (note.pos ? note.pos + " " : "") + (note.meaning || "");
+  }
+
+  function hideSelectionBar() {
+    if (!els.selectionBar) return;
+    els.selectionBar.hidden = true;
+    state.selection.seq++;
+    state.selection.text = "";
+  }
+
+  async function translateSelection(text) {
+    const seq = ++state.selection.seq;
+    if (!els.selectionBar || !els.selectionResult) return;
+    const local = localSelectionNote(text);
+    if (local) {
+      els.selectionResult.className = "selection-result";
+      els.selectionResult.textContent = local;
+      return;
+    }
+    const cache = loadJSON(STORE.translate, {});
+    if (cache && cache[text] && cache[text].t) {
+      els.selectionResult.className = "selection-result";
+      els.selectionResult.textContent = cache[text].t;
+      return;
+    }
+    if (!canUseAI()) {
+      els.selectionResult.className = "selection-result bad";
+      els.selectionResult.textContent = "还没有配置模型。到「设置」里填写模型后，选中文本就能自动翻译；单个单词仍会显示本地词库释义。";
+      return;
+    }
+    els.selectionResult.className = "selection-result loading";
+    els.selectionResult.textContent = "正在翻译…";
+    try {
+      const cfg = Object.assign({}, state.settings, { temperature: 0.2 });
+      const maxTokens = Math.min(2000, 200 + Math.round(text.length * 2));
+      const content = await callChat(cfg, [
+        { role: "system", content: "你是考研英语翻译老师。只输出中文译文，不要解释、不要加引号、不要输出原文。" },
+        { role: "user", content: "请把下面这段英文翻译成通顺、准确的中文（考研阅读语境），只输出译文：\n\n" + text }
+      ], { jsonMode: false, maxTokens: maxTokens, timeout: 60000 });
+      if (seq !== state.selection.seq) return;
+      const result = cleanInline(content);
+      els.selectionResult.className = "selection-result";
+      els.selectionResult.textContent = result;
+      cache[text] = { t: result, at: Date.now() };
+      const keys = Object.keys(cache);
+      if (keys.length > 200) {
+        keys.sort(function (a, b) { return (cache[a].at || 0) - (cache[b].at || 0); });
+        keys.slice(0, keys.length - 200).forEach(function (k) { delete cache[k]; });
+      }
+      saveJSON(STORE.translate, cache);
+    } catch (err) {
+      if (seq !== state.selection.seq) return;
+      const message = typeof friendlyApiError === "function" ? friendlyApiError(err) : String((err && err.message) || "翻译失败");
+      els.selectionResult.className = "selection-result bad";
+      els.selectionResult.textContent = "翻译失败：" + message;
+    }
+  }
+
+  function openSelectionBar(text) {
+    if (!els.selectionBar) return;
+    state.selection.text = text;
+    els.selectionBar.hidden = false;
+    if (els.selectionSource) els.selectionSource.textContent = text;
+    translateSelection(text);
+  }
+
+  function handleSelectionChange() {
+    const text = currentArticleSelection();
+    if (!text) return; // 取消选中时保留当前译文，直到用户点 × 关闭
+    if (text === state.selection.text) return;
+    openSelectionBar(text);
+  }
+
+  function scheduleSelectionCheck() {
+    clearTimeout(selectionTimer);
+    selectionTimer = setTimeout(handleSelectionChange, 320);
+  }
+
+  /* ----------------------------------------------------------
      Questions
      ---------------------------------------------------------- */
 
@@ -2210,6 +2470,13 @@ Reading well has always required effort. The question is whether we can [[retain
     saveJSON(STORE.history, state.history);
     recordStudy();
     renderHistory();
+    emitHistoryChange();
+  }
+
+  function emitHistoryChange() {
+    try {
+      window.dispatchEvent(new CustomEvent("cijing:historychange"));
+    } catch (err) { /* ignore */ }
   }
 
   function renderHistory() {
@@ -2250,9 +2517,45 @@ Reading well has always required effort. The question is whether we can [[retain
   }
 
   function deleteHistoryEntry(id) {
+    const now = Date.now();
     state.history = state.history.filter(function (item) { return item.id !== id; });
+    if (id) state.historyDeleted[id] = now;
+    pruneHistoryDeleted();
     saveJSON(STORE.history, state.history);
+    saveJSON(STORE.historyDeleted, state.historyDeleted);
     renderHistory();
+    emitHistoryChange();
+  }
+
+  // 删除墓碑只留最近 60 天，避免 Gist 越来越大
+  function pruneHistoryDeleted() {
+    const cutoff = Date.now() - 60 * 24 * 3600 * 1000;
+    Object.keys(state.historyDeleted).forEach(function (id) {
+      if (Number(state.historyDeleted[id]) < cutoff) delete state.historyDeleted[id];
+    });
+  }
+
+  function historyStateSnapshot() {
+    return {
+      history: clone(state.history),
+      deleted: clone(state.historyDeleted),
+      clearedAt: Number(state.historyClearedAt) || 0
+    };
+  }
+
+  function applyHistoryState(next) {
+    if (!next || typeof next !== "object") return false;
+    const list = Array.isArray(next.history) ? next.history.filter(function (entry) {
+      return entry && typeof entry === "object" && entry.article && entry.id;
+    }) : [];
+    state.history = list.slice(0, 30);
+    state.historyDeleted = next.deleted && typeof next.deleted === "object" && !Array.isArray(next.deleted) ? next.deleted : {};
+    state.historyClearedAt = Number(next.clearedAt) || 0;
+    saveJSON(STORE.history, state.history);
+    saveJSON(STORE.historyDeleted, state.historyDeleted);
+    saveJSON(STORE.historyClearedAt, state.historyClearedAt);
+    renderHistory();
+    return true;
   }
 
   /* ----------------------------------------------------------
@@ -2795,7 +3098,6 @@ Reading well has always required effort. The question is whether we can [[retain
     els.topicSelect.value = s.topic || "auto";
     els.translationToggle.checked = s.translation !== false;
     els.questionsToggle.checked = s.questions !== false;
-    state.showTranslation = s.translation !== false;
   }
 
   function updateWordsPerHint() {
@@ -2928,7 +3230,8 @@ Reading well has always required effort. The question is whether we can [[retain
 
     els.translationToggle.addEventListener("change", function () {
       state.settings.translation = els.translationToggle.checked;
-      state.showTranslation = els.translationToggle.checked;
+      // 整段翻译默认隐藏：取消勾选时立即收起，勾选也不会自动展开
+      if (!els.translationToggle.checked) state.showTranslation = false;
       if (state.article) {
         els.bilingualBtn.setAttribute("aria-pressed", state.showTranslation ? "true" : "false");
         els.articleView.classList.toggle("hide-translation", !state.showTranslation);
@@ -2955,6 +3258,9 @@ Reading well has always required effort. The question is whether we can [[retain
     });
 
     els.articleBody.addEventListener("click", function (e) {
+      // 正在框选文字时不要弹出单词释义，避免干扰选中翻译
+      const selected = window.getSelection ? String(window.getSelection()).trim() : "";
+      if (selected) return;
       const target = e.target.closest(".target, .dict-word");
       if (!target) return;
       if (target.classList.contains("cloze") && !target.classList.contains("revealed")) {
@@ -2974,6 +3280,11 @@ Reading well has always required effort. The question is whether we can [[retain
       }
       showPopover(target);
     });
+
+    document.addEventListener("selectionchange", scheduleSelectionCheck);
+    document.addEventListener("mouseup", scheduleSelectionCheck);
+    document.addEventListener("touchend", scheduleSelectionCheck);
+    if (els.selectionClose) els.selectionClose.addEventListener("click", hideSelectionBar);
 
     els.popClose.addEventListener("click", closePopover);
     els.wordPop.addEventListener("click", function (e) {
@@ -3016,6 +3327,8 @@ Reading well has always required effort. The question is whether we can [[retain
         toast("已挖空：点击空格回忆，再点一次看释义");
       }
     });
+
+    if (els.grammarBtn) els.grammarBtn.addEventListener("click", analyzeGrammar);
 
     els.exportBtn.addEventListener("click", exportMarkdown);
     if (els.regenerateBtn) els.regenerateBtn.addEventListener("click", regenerateCurrent);
@@ -3091,9 +3404,18 @@ Reading well has always required effort. The question is whether we can [[retain
     $("#clearHistory").addEventListener("click", function () {
       if (!state.history.length) return;
       if (!window.confirm("清空全部阅读历史？单词标记与学习统计不会删除。")) return;
+      const now = Date.now();
+      state.history.forEach(function (entry) {
+        if (entry && entry.id) state.historyDeleted[entry.id] = now;
+      });
+      state.historyClearedAt = now;
+      pruneHistoryDeleted();
       state.history = [];
       saveJSON(STORE.history, state.history);
+      saveJSON(STORE.historyDeleted, state.historyDeleted);
+      saveJSON(STORE.historyClearedAt, state.historyClearedAt);
       renderHistory();
+      emitHistoryChange();
       toast("历史已清空");
     });
 
@@ -3202,7 +3524,9 @@ Reading well has always required effort. The question is whether we can [[retain
         return { word: w.word, meaning: w.meaning || "" };
       }));
     },
-    getWords: function () { return state.words.slice(); }
+    getWords: function () { return state.words.slice(); },
+    getHistoryState: historyStateSnapshot,
+    applyHistoryState: applyHistoryState
   };
 
   if (document.readyState === "loading") {

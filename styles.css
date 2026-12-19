@@ -1628,6 +1628,187 @@ html[data-theme="dark"] .ic-sun {
    Word notes
    ------------------------------------------------------------ */
 
+.grammar-section {
+  max-width: 790px;
+  margin-top: 34px;
+  padding-top: 24px;
+  border-top: 1px solid var(--line);
+}
+
+.grammar-list {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin-top: 12px;
+}
+
+.grammar-loading,
+.grammar-error {
+  padding: 14px 16px;
+  border: 1px dashed var(--line-strong);
+  border-radius: 11px;
+  color: var(--muted);
+  font-size: 11.5px;
+  line-height: 1.7;
+}
+
+.grammar-error p {
+  margin: 0 0 10px;
+  color: var(--danger);
+}
+
+.grammar-card {
+  padding: 14px 16px 12px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--card-soft) 65%, transparent);
+}
+
+.grammar-card-head {
+  display: flex;
+  align-items: baseline;
+  gap: 9px;
+}
+
+.grammar-num {
+  flex: 0 0 auto;
+  display: grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-size: 10px;
+  font-weight: 700;
+}
+
+.grammar-sentence {
+  margin: 0;
+  color: var(--ink);
+  font-family: var(--serif-en);
+  font-size: 15.5px;
+  line-height: 1.7;
+}
+
+.grammar-pattern {
+  display: inline-block;
+  margin: 9px 0 0 29px;
+  padding: 2px 9px;
+  border-radius: 20px;
+  background: var(--green-soft);
+  color: var(--green);
+  font-size: 10.5px;
+}
+
+.grammar-structure,
+.grammar-trans {
+  margin: 8px 0 0 29px;
+  color: var(--ink-soft);
+  font-size: 12.5px;
+  line-height: 1.75;
+}
+
+.grammar-structure b,
+.grammar-trans b {
+  color: var(--muted);
+  font-weight: 650;
+}
+
+.grammar-trans {
+  color: var(--muted);
+}
+
+.grammar-points {
+  margin: 8px 0 0 29px;
+  padding-left: 18px;
+  color: var(--ink-soft);
+  font-size: 12px;
+  line-height: 1.8;
+}
+
+.grammar-points li {
+  margin: 2px 0;
+}
+
+/* ------------------------------------------------------------
+   Today's word list modal
+   ------------------------------------------------------------ */
+
+.today-word-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 4px;
+}
+
+.today-word-list {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  max-height: 56vh;
+  overflow-y: auto;
+  margin-top: 4px;
+  padding-right: 4px;
+}
+
+.today-word-row {
+  padding: 9px 12px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: color-mix(in srgb, var(--card-soft) 60%, transparent);
+}
+
+.today-word-top {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.today-word-main strong {
+  color: var(--ink);
+  font-family: var(--serif-en);
+  font-size: 16px;
+  font-weight: 600;
+}
+
+.today-word-phon {
+  margin-left: 8px;
+  color: var(--muted);
+  font-family: var(--serif-en);
+  font-size: 11px;
+}
+
+.today-word-tag {
+  flex: 0 0 auto;
+  padding: 1px 8px;
+  border-radius: 20px;
+  background: var(--card-soft);
+  color: var(--muted);
+  font-size: 9.5px;
+  line-height: 1.7;
+}
+
+.today-word-tag.known { background: var(--green-soft); color: var(--green); }
+.today-word-tag.fuzzy { background: var(--gold-soft); color: var(--gold); }
+.today-word-tag.unknown { background: var(--danger-soft); color: var(--danger); }
+.today-word-tag.kind { background: var(--accent-soft); color: var(--accent); }
+
+.today-word-meaning {
+  margin-top: 3px;
+  color: var(--ink-soft);
+  font-size: 12px;
+  line-height: 1.65;
+}
+
+.today-word-empty {
+  padding: 26px 10px;
+  color: var(--muted);
+  font-size: 12px;
+  text-align: center;
+}
+
 .word-section {
   margin-top: 38px;
   padding-top: 27px;
@@ -1801,6 +1982,76 @@ html[data-theme="dark"] .ic-sun {
 /* ------------------------------------------------------------
    Popover
    ------------------------------------------------------------ */
+
+.selection-bar {
+  position: fixed;
+  left: 50%;
+  bottom: 20px;
+  z-index: 85;
+  width: min(760px, calc(100vw - 24px));
+  max-height: 42vh;
+  overflow-y: auto;
+  transform: translateX(-50%);
+  padding: 13px 16px 14px;
+  border: 1px solid var(--line-strong);
+  border-radius: 14px;
+  background: var(--card);
+  box-shadow: var(--shadow-pop);
+  animation: rise 0.22s ease both;
+}
+
+.selection-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.sel-close {
+  width: 26px;
+  height: 26px;
+  margin: -4px -6px -4px 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--muted);
+  font-size: 18px;
+  line-height: 1;
+}
+
+.sel-close:hover {
+  background: var(--card-soft);
+  color: var(--ink);
+}
+
+.selection-source {
+  margin: 4px 0 0;
+  color: var(--muted);
+  font-family: var(--serif-en);
+  font-size: 12px;
+  line-height: 1.6;
+  word-break: break-word;
+}
+
+.selection-result {
+  margin: 7px 0 0;
+  padding-top: 7px;
+  border-top: 1px dashed var(--line);
+  color: var(--ink);
+  font-family: var(--serif-zh);
+  font-size: 14.5px;
+  line-height: 1.75;
+}
+
+.selection-result.loading {
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.selection-result.bad {
+  color: var(--danger);
+  font-size: 12px;
+}
 
 .word-pop {
   position: fixed;
@@ -2677,6 +2928,7 @@ html[data-theme="dark"] .modal {
   .question-actions,
   .toast,
   .word-pop,
+  .selection-bar,
   .modal,
   .empty,
   .status-row,
@@ -3464,5 +3716,15 @@ html[data-theme="dark"] .action-btn.primary {
 
   .result-grid {
     grid-template-columns: 1fr;
+  }
+
+  .selection-bar {
+    left: 0;
+    bottom: 0;
+    width: 100%;
+    max-height: 46vh;
+    transform: none;
+    border-radius: 16px 16px 0 0;
+    padding-bottom: calc(14px + env(safe-area-inset-bottom, 0px));
   }
 }
