@@ -237,7 +237,12 @@
       list.forEach(function (entry) {
         if (!isObject(entry) || !entry.id || !entry.article) return;
         const prev = byId[entry.id];
-        if (!prev || stableStringify(entry) >= stableStringify(prev)) byId[entry.id] = entry;
+        if (!prev) { byId[entry.id] = entry; return; }
+        // 同一篇文章：优先取最后修改（改标题、记录阅读进度）的一侧
+        const ta = Number(entry.updatedAt) || Number(entry.createdAt) || 0;
+        const tb = Number(prev.updatedAt) || Number(prev.createdAt) || 0;
+        if (ta !== tb) { if (ta > tb) byId[entry.id] = entry; return; }
+        if (stableStringify(entry) >= stableStringify(prev)) byId[entry.id] = entry;
       });
     });
 

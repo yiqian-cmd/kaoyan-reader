@@ -462,6 +462,7 @@ Reading well has always required effort. The question is whether we can [[retain
     historyClearedAt: Number(loadJSON(STORE.historyClearedAt, 0)) || 0,
     article: null,
     meta: null,
+    currentHistoryId: "",
     answers: {},
     submitted: false,
     busy: false,
@@ -473,6 +474,7 @@ Reading well has always required effort. The question is whether we can [[retain
     selection: { text: "", seq: 0 },
     grammar: null,
     grammarBusy: false,
+    pendingReadRatio: null,
     toastTimer: 0,
     statusTimer: 0,
     statusStart: 0,
@@ -526,6 +528,7 @@ Reading well has always required effort. The question is whether we can [[retain
     batchHint: $("#batchHint"),
     nextBatchBtn: $("#nextBatchBtn"),
     grammarBtn: $("#grammarBtn"),
+    editTitleBtn: $("#editTitleBtn"),
     grammarSection: $("#grammarSection"),
     grammarList: $("#grammarList"),
     grammarCount: $("#grammarCount"),
@@ -537,12 +540,16 @@ Reading well has always required effort. The question is whether we can [[retain
     scoreLine: $("#scoreLine"),
     wordGrid: $("#wordGrid"),
     addUnknownBtn: $("#addUnknownBtn"),
+    titleModal: $("#titleModal"),
+    titleInput: $("#titleInput"),
+    saveTitleBtn: $("#saveTitleBtn"),
     bilingualBtn: $("#bilingualBtn"),
     clozeBtn: $("#clozeBtn"),
     regenerateBtn: $("#regenerateBtn"),
     exportBtn: $("#exportBtn"),
     toast: $("#toast"),
     selectionBar: $("#selectionBar"),
+    selectionHead: $("#selectionHead"),
     selectionSource: $("#selectionSource"),
     selectionResult: $("#selectionResult"),
     selectionClose: $("#selectionClose"),
@@ -2255,6 +2262,56 @@ Reading well has always required effort. The question is whether we can [[retain
      ---------------------------------------------------------- */
 
   let selectionTimer = 0;
+  let selectionDrag = null;
+
+  function selectionDragPoint(event) {
+    if (event.touches && event.touches[0]) return event.touches[0];
+    if (event.changedTouches && event.changedTouches[0]) return event.changedTouches[0];
+    return event;
+  }
+
+  function onSelectionDragStart(event) {
+    if (!els.selectionBar || els.selectionBar.hidden) return;
+    if (event.target && event.target.closest && event.target.closest("button")) return;
+    const point = selectionDragPoint(event);
+    if (point.clientX == null) return;
+    const rect = els.selectionBar.getBoundingClientRect();
+    selectionDrag = {
+      startX: point.clientX,
+      startY: point.clientY,
+      left: rect.left,
+      top: rect.top,
+      width: rect.width,
+      height: rect.height
+    };
+    els.selectionBar.classList.add("dragging");
+    els.selectionBar.style.transform = "none";
+    els.selectionBar.style.bottom = "auto";
+    els.selectionBar.style.left = rect.left + "px";
+    els.selectionBar.style.top = rect.top + "px";
+    if (event.preventDefault) event.preventDefault();
+  }
+
+  function onSelectionDragMove(event) {
+    if (!selectionDrag || !els.selectionBar) return;
+    const point = selectionDragPoint(event);
+    if (point.clientX == null) return;
+    const vw = window.innerWidth || document.documentElement.clientWidth || 1200;
+    const vh = window.innerHeight || document.documentElement.clientHeight || 800;
+    const maxLeft = Math.max(0, vw - selectionDrag.width);
+    const maxTop = Math.max(0, vh - Math.min(selectionDrag.height, vh));
+    const left = Math.min(maxLeft, Math.max(0, selectionDrag.left + point.clientX - selectionDrag.startX));
+    const top = Math.min(maxTop, Math.max(0, selectionDrag.top + point.clientY - selectionDrag.startY));
+    els.selectionBar.style.left = left + "px";
+    els.selectionBar.style.top = top + "px";
+    if (event.preventDefault) event.preventDefault();
+  }
+
+  function onSelectionDragEnd() {
+    if (!selectionDrag) return;
+    selectionDrag = null;
+    if (els.selectionBar) els.selectionBar.classList.remove("dragging");
+  }
 
   function currentArticleSelection() {
     if (!els.articleBody) return "";
@@ -2280,6 +2337,13 @@ Reading well has always required effort. The question is whether we can [[retain
   function hideSelectionBar() {
     if (!els.selectionBar) return;
     els.selectionBar.hidden = true;
+    // 复位拖动位置，下次打开重新贴底
+    els.selectionBar.style.left = "";
+    els.selectionBar.style.top = "";
+    els.selectionBar.style.bottom = "";
+    els.selectionBar.style.transform = "";
+    els.selectionBar.classList.remove("dragging");
+    selectionDrag = null;
     state.selection.seq++;
     state.selection.text = "";
   }
@@ -3285,6 +3349,21 @@ Reading well has always required effort. The question is whether we can [[retain
     document.addEventListener("mouseup", scheduleSelectionCheck);
     document.addEventListener("touchend", scheduleSelectionCheck);
     if (els.selectionClose) els.selectionClose.addEventListener("click", hideSelectionBar);
+    if (els.selectionHead) {
+      if (window.PointerEvent) {
+        els.selectionHead.addEventListener("pointerdown", onSelectionDragStart);
+        document.addEventListener("pointermove", onSelectionDragMove);
+        document.addEventListener("pointerup", onSelectionDragEnd);
+        document.addEventListener("pointercancel", onSelectionDragEnd);
+      } else {
+        els.selectionHead.addEventListener("mousedown", onSelectionDragStart);
+        els.selectionHead.addEventListener("touchstart", onSelectionDragStart, { passive: false });
+        document.addEventListener("mousemove", onSelectionDragMove);
+        document.addEventListener("touchmove", onSelectionDragMove, { passive: false });
+        document.addEventListener("mouseup", onSelectionDragEnd);
+        document.addEventListener("touchend", onSelectionDragEnd);
+      }
+    }
 
     els.popClose.addEventListener("click", closePopover);
     els.wordPop.addEventListener("click", function (e) {
