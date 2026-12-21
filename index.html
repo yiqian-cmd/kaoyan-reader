@@ -7,12 +7,12 @@
   <meta name="description" content="红宝书考研词汇：每天新学 100 词、按艾宾浩斯复习，再把当天单词读成一篇考研阅读。">
   <title>词境 · 红宝书每日背词</title>
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%23a63d2c'/%3E%3Cpath d='M19 19h26v6H19zm0 11h26v6H19zm0 11h17v6H19z' fill='%23fdf8ee'/%3E%3C/svg%3E">
-  <link rel="stylesheet" href="styles.css?v=20261219d">
+  <link rel="stylesheet" href="styles.css?v=20261220b">
   <script src="redbook_words.js" defer></script>
-  <script src="app.js?v=20261219d" defer></script>
-  <script src="study.js?v=20261219d" defer></script>
-  <script src="sync-core.js?v=20261219d" defer></script>
-  <script src="sync.js?v=20261219d" defer></script>
+  <script src="app.js?v=20261220b" defer></script>
+  <script src="study.js?v=20261220b" defer></script>
+  <script src="sync-core.js?v=20261220b" defer></script>
+  <script src="sync.js?v=20261220b" defer></script>
 </head>
 <body>
   <div class="page-glow" aria-hidden="true"></div>
@@ -473,7 +473,7 @@
         <button class="ghost-btn" id="syncNow" type="button">立即同步</button>
         <button class="primary-btn" id="syncSave" type="button">保存并同步</button>
       </div>
-      <p class="fine">Token 只保存在当前浏览器的 localStorage，同步请求只发往 api.github.com；请勿在公共电脑保存。云端只保存背词计划、进度和阅读历史，不保存 API Key 或模型设置。同一进度在两台设备上按「最后一次操作」合并；重置进度会同步清空。历史文章按标题和生成时间合并，最多保留 30 篇，删除会同步到其他设备。</p>
+      <p class="fine">Token 只保存在当前浏览器的 localStorage，同步请求只发往 api.github.com；请勿在公共电脑保存。云端只保存背词计划、进度和阅读历史，不保存 API Key 或模型设置。同一进度在两台设备上按「最后一次操作」合并；重置进度会同步清空。历史文章按文章 id 合并、不设篇数上限，删除会同步到其他设备。</p>
     </div>
   </div>
 
@@ -534,7 +534,7 @@
         <div><span class="kicker">ARCHIVE</span><h3 id="historyTitle">读过的文章</h3></div>
         <button class="icon-btn close-modal" type="button" aria-label="关闭">×</button>
       </div>
-      <p class="modal-note">最多保留 30 篇。开启云同步后，读过的文章会在手机和电脑之间自动合并；打开旧文章可以继续做题、标记单词、接着上次的阅读位置。</p>
+      <p class="modal-note">不设篇数上限（只受浏览器本地存储和 Gist 容量限制）。开启云同步后，读过的文章会在手机和电脑之间自动合并；打开旧文章可以继续做题、标记单词、接着上次的阅读位置。</p>
       <div class="history-list" id="historyList"></div>
       <div class="modal-actions">
         <button class="text-btn danger" id="clearHistory" type="button">清空历史</button>

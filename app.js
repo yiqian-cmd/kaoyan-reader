@@ -463,6 +463,7 @@ Reading well has always required effort. The question is whether we can [[retain
     article: null,
     meta: null,
     currentHistoryId: "",
+    linkedWord: "",
     answers: {},
     submitted: false,
     busy: false,
@@ -1101,7 +1102,7 @@ Reading well has always required effort. The question is whether we can [[retain
       "",
       "【写作要求】",
       "1. 写一篇考研英语阅读 Part A 风格的议论文或说明文，不要写成故事、对话、单词释义的堆砌。主题：" + topicText(opts.topic) + "。开头用一个现象、争议或研究切入，提出中心论点；中间 2—3 层论证，至少一处让步或反驳；结尾回扣中心或提出警示。标题用英文，简洁、像真题文章标题。",
-      "2. 长度约 " + targetWords + " 词，分 4—6 段，每段 3—6 句。语言难度对标考研英语一阅读（约 CEFR B2—C1，偏正式书面语）：句子长短交错，适当使用从句、插入语、被动语态以及让步/对比/因果衔接；不要口语化，不要空洞说教，不要为了难而难。",
+      "2. 长度严格控制在约 " + targetWords + " 词（允许上下浮动 15%，不要超写成长篇大论），分 4—6 段，每段 3—6 句。语言难度对标考研英语一阅读（约 CEFR B2—C1，偏正式书面语）：句子长短交错，适当使用从句、插入语、被动语态以及让步/对比/因果衔接；不要口语化，不要空洞说教，不要为了难而难。目标词较多时用更紧凑的句子把它们自然带入，而不是靠拉长文章。",
       "3. 必须自然使用【今日单词】中的每一个词至少一次。可以改变词形（时态、单复数、比较级、派生词），但必须保留原词的语义核心，并且符合语境；禁止为了塞词而写出不通顺的句子。每个目标词每次出现都写成 [[原形|文中形式]]；如果文中形式就是原形，写成 [[原形]]。原形必须与词表完全一致（小写，不含词性）。",
       "4. 正文只能有英文。不要在正文里解释单词，不要加中文，不要给目标词加引号、括号或注释。",
       "5. 不要输出 Markdown 代码块，不要在 JSON 前后写任何说明文字。",
@@ -1809,6 +1810,7 @@ Reading well has always required effort. The question is whether we can [[retain
     state.article = art;
     state.meta = meta || {};
     state.currentHistoryId = state.meta.historyId || "";
+    state.linkedWord = "";
     state.answers = {};
     state.submitted = false;
     state.cloze = false;
@@ -1955,7 +1957,8 @@ Reading well has always required effort. The question is whether we can [[retain
           (status === key ? meta.cls : "") + '">' + meta.label + "</button>";
       }).join("");
       return '<div class="word-card" data-status="' + esc(status) + '" data-word="' + esc(note.word) + '">' +
-        '<div class="word-card-top"><strong>' + esc(note.word) + "</strong><span class=\"phon\">" + esc(note.phonetic || "") + "</span></div>" +
+        '<div class="word-card-top"><strong class="word-card-word" data-locate="' + esc(note.word) + '" title="点击定位到文中语境">' + esc(note.word) + "</strong><span class=\"phon\">" + esc(note.phonetic || "") + "</span>" +
+        '<button type="button" class="word-locate" data-locate="' + esc(note.word) + '" title="在文章中找到这个词">语境</button></div>' +
         '<div class="word-meaning">' + (note.pos ? '<span class="pos">' + esc(note.pos) + "</span>" : "") +
         "<span>" + esc(note.meaning || "释义待补充") + "</span></div>" +
         (note.collocation ? '<div class="colloc">' + esc(note.collocation) + "</div>" : "") +
@@ -1963,6 +1966,90 @@ Reading well has always required effort. The question is whether we can [[retain
         '<div class="status-row">' + statusButtons + "</div>" +
         "</div>";
     }).join("");
+  }
+
+  /* ----------------------------------------------------------
+     单词 ↔ 语境双向关联：
+     - 点单词卡里的「语境」或词头：跳到文章里该词第一次出现的位置，并高亮所有出现处
+     - 点文章里的词：弹窗里可「看词卡」，并高亮所有出现处与对应词卡
+     ---------------------------------------------------------- */
+
+  function clearContextLinks() {
+    if (els.articleBody) {
+      $$(".ctx-linked, .ctx-flash", els.articleBody).forEach(function (el) {
+        el.classList.remove("ctx-linked", "ctx-flash");
+      });
+    }
+    if (els.wordGrid) {
+      $$(".word-card.linked", els.wordGrid).forEach(function (el) {
+        el.classList.remove("linked");
+      });
+    }
+    state.linkedWord = "";
+  }
+
+  function markLinkedWord(word, options) {
+    const key = String(word || "").toLowerCase();
+    if (!key) return 0;
+    const opts = options || {};
+    clearContextLinks();
+    state.linkedWord = key;
+    let matches = [];
+    if (els.articleBody) {
+      matches = $$('[data-base]', els.articleBody).filter(function (el) {
+        return (el.getAttribute("data-base") || "").toLowerCase() === key;
+      });
+      matches.forEach(function (el) { el.classList.add("ctx-linked"); });
+    }
+    if (els.wordGrid) {
+      const card = $('.word-card[data-word="' + key.replace(/"/g, '\\"') + '"]', els.wordGrid);
+      if (card) card.classList.add("linked");
+    }
+    if (opts.scroll && matches.length) {
+      const first = matches[0];
+      matches.forEach(function (el) {
+        el.classList.remove("ctx-flash");
+        void el.offsetWidth;
+        el.classList.add("ctx-flash");
+      });
+      try {
+        first.scrollIntoView({ behavior: "smooth", block: "center" });
+      } catch (err) {
+        first.scrollIntoView();
+      }
+    }
+    return matches.length;
+  }
+
+  function locateWordInContext(word) {
+    const key = String(word || "").toLowerCase();
+    if (!key) return;
+    const count = markLinkedWord(key, { scroll: true });
+    if (!count) {
+      toast("这篇文章的正文里没有找到 " + word + "（可能只出现在词卡里）");
+      return;
+    }
+    toast("已在文中定位「" + word + "」，共 " + count + " 处");
+  }
+
+  function locateWordCard(word) {
+    const key = String(word || "").toLowerCase();
+    if (!key) return;
+    if (!els.wordGrid) return;
+    const card = $('.word-card[data-word="' + key.replace(/"/g, '\\"') + '"]', els.wordGrid);
+    if (!card) {
+      toast("本篇词卡里没有「" + word + "」，可以点文章里的词查看释义");
+      return;
+    }
+    markLinkedWord(key, { scroll: false });
+    card.classList.add("linked", "ctx-flash");
+    try {
+      card.scrollIntoView({ behavior: "smooth", block: "center" });
+    } catch (err) {
+      card.scrollIntoView();
+    }
+    closePopover();
+    toast("已定位到「" + word + "」的单词卡");
   }
 
   /* ----------------------------------------------------------
@@ -2150,7 +2237,8 @@ Reading well has always required effort. The question is whether we can [[retain
     return '<div class="pop-head"><strong>' + esc(word) + "</strong>" +
       (phonetic ? "<span>" + esc(phonetic) + "</span>" : "") +
       (showSurface ? '<span class="pop-surface">文中：' + esc(surfaceText) + "</span>" : "") +
-      '<button type="button" class="pop-speak" data-pop-speak="' + esc(word) + '" aria-label="朗读 ' + esc(word) + '">朗读</button></div>';
+      '<button type="button" class="pop-speak" data-pop-speak="' + esc(word) + '" aria-label="朗读 ' + esc(word) + '">朗读</button>' +
+      '<button type="button" class="pop-speak" data-pop-locate="' + esc(word) + '" title="在文章中高亮并定位这个词">文中定位</button></div>';
   }
 
   function renderPopoverNote(note, base, surface) {
@@ -2160,6 +2248,7 @@ Reading well has always required effort. The question is whether we can [[retain
       esc(note.meaning || "释义待补充") + "</p>" +
       (note.collocation ? '<p class="pop-colloc">' + esc(note.collocation) + "</p>" : "") +
       (note.example ? '<p class="pop-example">' + esc(note.example) + "</p>" : "") +
+      '<div class="pop-link-row"><button type="button" class="pop-link" data-pop-card="' + esc(base) + '">查看单词卡 →</button></div>' +
       '<div class="pop-status"><span>读完后，这个词对你来说：</span>' +
       Object.keys(STATUS_META).map(function (key) {
         return '<button type="button" data-pop-status="' + key + '" class="' + (status === key ? STATUS_META[key].cls : "") + '">' + STATUS_META[key].label + "</button>";
@@ -2600,9 +2689,12 @@ Reading well has always required effort. The question is whether we can [[retain
       article: art
     };
     state.history.unshift(entry);
-    state.history = state.history.slice(0, 30);
+    if (!saveJSON(STORE.history, state.history)) {
+      state.history.shift();
+      toast("本地存储空间不足，历史文章未能保存；请删除一些旧文章或清理浏览器存储。", "error");
+      return;
+    }
     state.currentHistoryId = entry.id;
-    saveJSON(STORE.history, state.history);
     recordStudy();
     renderHistory();
     emitHistoryChange();
@@ -2744,7 +2836,7 @@ Reading well has always required effort. The question is whether we can [[retain
     const list = Array.isArray(next.history) ? next.history.filter(function (entry) {
       return entry && typeof entry === "object" && entry.article && entry.id;
     }) : [];
-    state.history = list.slice(0, 30);
+    state.history = list;
     state.historyDeleted = next.deleted && typeof next.deleted === "object" && !Array.isArray(next.deleted) ? next.deleted : {};
     state.historyClearedAt = Number(next.clearedAt) || 0;
     saveJSON(STORE.history, state.history);
@@ -3515,6 +3607,16 @@ Reading well has always required effort. The question is whether we can [[retain
         openModal(els.settingsModal);
         return;
       }
+      const locateBtn = e.target.closest("[data-pop-locate]");
+      if (locateBtn) {
+        locateWordInContext(locateBtn.getAttribute("data-pop-locate"));
+        return;
+      }
+      const cardBtn = e.target.closest("[data-pop-card]");
+      if (cardBtn) {
+        locateWordCard(cardBtn.getAttribute("data-pop-card"));
+        return;
+      }
       const btn = e.target.closest("[data-pop-status]");
       if (!btn) return;
       setWordStatus(state.popWord, btn.getAttribute("data-pop-status"));
@@ -3560,6 +3662,12 @@ Reading well has always required effort. The question is whether we can [[retain
     els.resetAnswers.addEventListener("click", resetAnswers);
 
     els.wordGrid.addEventListener("click", function (e) {
+      const locate = e.target.closest("[data-locate]");
+      if (locate) {
+        e.stopPropagation();
+        locateWordInContext(locate.getAttribute("data-locate"));
+        return;
+      }
       const btn = e.target.closest("[data-status]");
       if (!btn) return;
       setWordStatus(btn.getAttribute("data-word"), btn.getAttribute("data-status"));

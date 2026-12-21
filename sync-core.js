@@ -216,7 +216,7 @@
   /* 阅读历史合并：
      - 按文章 id 取并集，同一 id 以内容较完整（稳定序列化较大）的为准；
      - deleted 记录删除墓碑，clearedAt 记录清空时间，避免另一台设备把已删文章“复活”；
-     - 按生成时间倒序，最多保留 30 篇。 */
+     - 按生成时间倒序，不设篇数上限。 */
   function mergeHistoryStates(a, b) {
     const pa = isObject(a) ? a : {};
     const pb = isObject(b) ? b : {};
@@ -256,7 +256,7 @@
       const ty = Number(y.createdAt) || 0;
       if (ty !== tx) return ty - tx;
       return String(x.id).localeCompare(String(y.id));
-    }).slice(0, 30);
+    });
 
     // 删除墓碑只保留最近 60 天，防止 Gist 越滚越大；当前仍在本地的 id 不清理
     const cutoff = Date.now() - 60 * 24 * 3600 * 1000;
